@@ -152,7 +152,7 @@ flowchart LR
 ## Triển khai trên Render
 
 1. Chuẩn bị cơ sở dữ liệu PostgreSQL, chẳng hạn một cơ sở dữ liệu trên Neon. Lấy chuỗi kết nối có TLS theo cấu hình của nhà cung cấp.
-2. Tạo Blueprint từ nhánh GitHub chứa [render.yaml](render.yaml). Nhập chuỗi kết nối vào biến `DATABASE_URL` của dịch vụ API.
+2. Tạo Blueprint từ nhánh GitHub chứa [render.yaml](render.yaml). Điền `DATABASE_URL` và `ASSISTANT_SETTINGS_KEY` vào dịch vụ API. Khi dùng lại cơ sở dữ liệu đã có, dùng khóa mã hóa của backend cũ để đọc được các API key đã lưu.
 3. Blueprint lấy origin frontend cho `CORS_ORIGIN`, đưa origin API vào bản build frontend và chạy migration khi API khởi động.
 4. Mở `/health` trên URL API để kiểm tra PostgreSQL. Sau đó mở URL frontend và đăng ký tài khoản.
 
