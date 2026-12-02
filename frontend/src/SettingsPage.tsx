@@ -7,6 +7,7 @@ type AiSettings = {
   configured: boolean;
   hasPersonalKey: boolean;
   canSaveKey: boolean;
+  canRemoveConnection?: boolean;
   ollamaEnabled: boolean;
   provider: AiProvider;
   model: string;
@@ -111,7 +112,7 @@ export default function SettingsPage({ dark, reminders, onTheme, onReminders }: 
             <button className="primary-button" type="submit" disabled={busy}>
               {busy ? 'Đang xử lý…' : 'Lưu kết nối'}
             </button>
-            {(settings.hasPersonalKey || settings.provider === 'ollama') && <button type="button" className="soft-button" disabled={busy}
+            {(settings.canRemoveConnection ?? (settings.hasPersonalKey || settings.provider === 'ollama')) && <button type="button" className="soft-button" disabled={busy}
               onClick={() => void update('DELETE')}>{settings.provider === 'ollama' ? 'Gỡ kết nối' : 'Gỡ khóa'}</button>}
             {provider === 'groq' && <a className="soft-button" href="https://console.groq.com/keys" target="_blank"
               rel="noreferrer">Tạo khóa GroqCloud</a>}

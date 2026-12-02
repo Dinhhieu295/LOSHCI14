@@ -156,6 +156,13 @@ flowchart LR
 3. Blueprint lấy origin frontend cho `CORS_ORIGIN`, đưa origin API vào bản build frontend và chạy migration khi API khởi động.
 4. Mở `/health` trên URL API để kiểm tra PostgreSQL. Sau đó mở URL frontend và đăng ký tài khoản.
 
+### Chia sẻ model Ollama từ máy cá nhân
+
+1. Chạy Ollama trên `127.0.0.1:11434` với model đã tải. Tạo tệp cấu hình riêng chứa `OLLAMA_MODEL` và `OLLAMA_API_KEY`. Khóa gateway cần ít nhất 32 ký tự. Giữ tệp này ngoài Git.
+2. Trong thư mục `backend`, chạy `node --env-file=<đường-dẫn-tệp-cấu-hình> scripts/ollama-gateway.mjs`. Gateway lắng nghe trên `127.0.0.1:11435`, chỉ nhận yêu cầu chat có khóa hợp lệ và xử lý một yêu cầu cùng lúc.
+3. Tạo tunnel HTTPS trỏ đến gateway. Với bản thử nghiệm, có thể chạy `cloudflared tunnel --url http://127.0.0.1:11435`. Trên dịch vụ API Render, đặt `OLLAMA_URL` thành URL tunnel và nhập cùng `OLLAMA_MODEL` và `OLLAMA_API_KEY` vào **Environment**.
+4. Đăng nhập LifeOS và mở Trợ lý. Tài khoản chưa đặt kết nối riêng sẽ dùng Ollama nếu backend đã đặt `OLLAMA_URL` và chưa đặt `OPENAI_API_KEY`. Cần giữ máy, Ollama, gateway và tunnel hoạt động trong thời gian thử. Cập nhật `OLLAMA_URL` trên Render nếu Quick Tunnel tạo URL mới.
+
 ## Nhóm thực hiện
 
 Dự án thuộc học phần **Tương tác người – máy**, lớp **INT2041 1**, giảng viên **Ngô Thị Duyên**.

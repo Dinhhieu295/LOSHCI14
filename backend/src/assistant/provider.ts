@@ -78,6 +78,9 @@ async function requestModel(connection: AiConnection, url: string, payload: obje
   });
   if (response.status === 429) {
     if (connection.provider === 'openai') throw await openAiLimitError(response);
+    if (connection.provider === 'ollama' && !connection.apiKey) {
+      throw new HttpError(503, `Ollama đang bận xử lý yêu cầu khác. ${retryAdvice(response)}`, 'ASSISTANT_PROVIDER_RATE_LIMIT');
+    }
     if (connection.provider === 'groq') {
       throw new HttpError(503, `GroqCloud đã chạm hạn mức API. ${retryAdvice(response)}`, 'ASSISTANT_PROVIDER_RATE_LIMIT');
     }

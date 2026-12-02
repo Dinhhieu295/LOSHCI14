@@ -117,12 +117,15 @@ export function createAssistantRouter(auth: AuthService, actions: Actions, send?
   const active = new Set<string>();
   router.use(requireAuth(auth));
   router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+  const defaultProvider = !config.OPENAI_API_KEY && config.OLLAMA_URL ? 'ollama' : 'openai';
 
   async function settings(userId: string) {
     const [saved, local] = await Promise.all([store?.settings(userId), store?.prefersOllama(userId)]);
-    const provider = local ? 'ollama' : saved?.provider ?? 'openai';
-    return { configured: Boolean(send || (local ? config.OLLAMA_URL : saved ? store?.canSaveKey : config.OPENAI_API_KEY)),
+    const provider = local ? 'ollama' : saved?.provider ?? defaultProvider;
+    const useServerOllama = local || (!saved && defaultProvider === 'ollama');
+    return { configured: Boolean(send || (useServerOllama ? config.OLLAMA_URL : saved ? store?.canSaveKey : config.OPENAI_API_KEY)),
       hasPersonalKey: Boolean(saved && !local), canSaveKey: store?.canSaveKey ?? false,
+      canRemoveConnection: Boolean(local || saved),
       ollamaEnabled: Boolean(config.OLLAMA_URL),
       provider, model: local ? defaultModels.ollama : saved?.model ?? defaultModels[provider], defaultModels };
   }
@@ -132,6 +135,7 @@ export function createAssistantRouter(auth: AuthService, actions: Actions, send?
     const saved = await store?.connection(userId);
     if (saved) return saved;
     if (config.OPENAI_API_KEY) return { provider: 'openai', model: defaultModels.openai, apiKey: config.OPENAI_API_KEY };
+    if (config.OLLAMA_URL) return { provider: 'ollama', model: defaultModels.ollama };
     throw new HttpError(503, 'Chọn kết nối trong Cài đặt để dùng trợ lý.', 'ASSISTANT_UNAVAILABLE');
   }
 
