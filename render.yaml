@@ -20,10 +20,7 @@ services:
       - key: SESSION_TTL_DAYS
         value: 30
       - key: CORS_ORIGIN
-        fromService:
-          type: web
-          name: loshci14-v2-web
-          envVarKey: RENDER_EXTERNAL_URL
+        value: https://loshci14-v2-web.onrender.com
 
   - type: web
     name: loshci14-v2-web
