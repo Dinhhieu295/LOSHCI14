@@ -8,6 +8,8 @@ type Props = {
   onSaved: (user: User) => void;
   onNotice: NoticeHandler;
   onSessionExpired?: () => void;
+  openPasswordForm?: boolean;
+  onPasswordOpened?: () => void;
 };
 
 const toDraft = (user: User): ProfileDraft => ({
@@ -19,7 +21,7 @@ const toDraft = (user: User): ProfileDraft => ({
   bio: user.bio ?? '',
 });
 
-export default function ProfileEditor({ user, onSaved, onNotice, onSessionExpired }: Props) {
+export default function ProfileEditor({ user, onSaved, onNotice, onSessionExpired, openPasswordForm, onPasswordOpened }: Props) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [profileError, setProfileError] = useState('');
@@ -38,6 +40,11 @@ export default function ProfileEditor({ user, onSaved, onNotice, onSessionExpire
   const [pwdSuccess, setPwdSuccess] = useState('');
 
   useEffect(() => setDraft(toDraft(user)), [user]);
+  useEffect(() => {
+    if (!openPasswordForm) return;
+    setShowPasswordForm(true);
+    onPasswordOpened?.();
+  }, [openPasswordForm, onPasswordOpened]);
 
   const executeSaveProfile = async () => {
     if (busy) return;
@@ -354,6 +361,7 @@ export default function ProfileEditor({ user, onSaved, onNotice, onSessionExpire
                   <input
                     type={showCurrent ? 'text' : 'password'}
                     autoComplete="current-password"
+                    autoFocus
                     value={currentPassword}
                     onChange={(event) => setCurrentPassword(event.target.value)}
                     placeholder="Nhập mật khẩu hiện tại"

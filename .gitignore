@@ -30,3 +30,10 @@ src/.env
 backend/.env
 backend/dist
 backend/node_modules
+
+# Local tooling and generated artifacts
+/.codex/
+/tmp/
+/output/
+/playwright-report/
+/test-results/

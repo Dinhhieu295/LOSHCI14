@@ -28,6 +28,9 @@ services:
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
       DATABASE_URL: ${DATABASE_URL:-postgresql://lifeos:lifeos@db:5432/lifeos}
       SESSION_TTL_DAYS: ${SESSION_TTL_DAYS:-30}
+      ASSISTANT_SETTINGS_KEY: ${ASSISTANT_SETTINGS_KEY:-}
+      OLLAMA_URL: ${OLLAMA_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:2b-q4_K_M}
     depends_on:
       db:
         condition: service_healthy

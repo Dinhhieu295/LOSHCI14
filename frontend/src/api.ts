@@ -1,5 +1,10 @@
 export type NoticeType = 'success' | 'error' | 'info' | 'warning';
 
+export const assistantProviders = { openai: 'OpenAI', gemini: 'Google Gemini', groq: 'GroqCloud', ollama: 'Ollama' } as const;
+export type AiProvider = keyof typeof assistantProviders;
+export type AssistantStatus = { configured: boolean; provider?: AiProvider };
+export const supportsAssistantPdf = (provider?: AiProvider) => provider !== 'groq' && provider !== 'ollama';
+
 export interface NoticePayload {
   message: string;
   type?: NoticeType;
@@ -38,9 +43,15 @@ export interface Project {
   updatedAt: string;
 }
 
+export type TaskCategory = 'employment' | 'personal';
+export type PlannedTaskTime = Partial<CalendarTime> & { period?: 'sáng' | 'trưa' | 'chiều' | 'tối' };
+
 export interface ProjectTask {
   id: string;
-  projectId: string;
+  projectId: string | null;
+  category: TaskCategory | null;
+  fixedSlot: CalendarTime | null;
+  plannedSlot?: PlannedTaskTime | null;
   title: string;
   priority: string;
   subtasksDone: number;
@@ -49,6 +60,7 @@ export interface ProjectTask {
   assignee: string;
   status: string;
   isDone: boolean;
+  completedAt: string | null;
   estimate: string;
   actual: string;
   startDay: number;
@@ -61,21 +73,28 @@ export interface ProjectTask {
   updatedAt: string;
 }
 
+export interface CourseGradeComponent {
+  name: string;
+  score10: number | null;
+  weight: number;
+}
+
 export interface Course {
   id: string;
   name: string;
   code: string;
   semester: string;
   instructor: string;
-  credits: number;
+  credits: number | null;
   progress: number;
   score10: number | null;
   grade: string;
+  gradeComponents?: CourseGradeComponent[];
   attendance: number;
-  studyHours: number;
-  aimStudyHours: number;
+  absences?: number | null;
+  trackedSeconds?: number;
   color: string;
-  status: 'Active' | 'Archived';
+  status: 'Active' | 'Completed';
 }
 
 export interface CourseSession {
@@ -84,8 +103,6 @@ export interface CourseSession {
   weekday: number;
   startTime: string;
   endTime: string;
-  periodStart: number;
-  periodEnd: number;
   location: string;
   room: string;
   color: string;
@@ -102,12 +119,13 @@ export interface StudyLog {
 export interface Assignment {
   id: string;
   title: string;
-  deadline: string;
+  deadline: string | null;
   status: 'Not Started' | 'In Progress' | 'Completed' | 'Overdue' | string;
   prevStatus?: 'Not Started' | 'In Progress' | 'Overdue' | null;
   priority: 'High' | 'Medium' | 'Low' | string;
   courseId: string | null;
   estimatedTime?: string;
+  dependencies?: string[];
 }
 
 export interface Exam {
@@ -147,33 +165,55 @@ export interface StudySummary {
   semester?: string | null;
   activeCourses: number;
   totalStudyHours: number;
-  targetStudyHours: number;
   pendingAssignments: number;
   assignments: number;
 }
 
-export interface PersonalHistoryEntry {
-  id: string;
-  action: string;
-  detail: string;
-  date: string;
-}
-
-export interface PersonalShopItem {
-  id: string;
-  name: string;
-  cost: number;
-  unlocked: boolean;
-}
-
 export interface PersonalState {
-  coins: number;
-  growthXP: number;
   streak: number;
   lastLoginDate: string;
-  selectedSeed: string;
-  shopItems: unknown[];
-  history: unknown[];
+}
+
+export interface AvailabilityWindow {
+  weekday: number;
+  start: string;
+  end: string;
+}
+
+export type StudyPreference = 'more' | 'less';
+
+export interface PlanningSettings {
+  availability: AvailabilityWindow[] | null;
+  feedback: { courseId: string; preference: StudyPreference }[];
+}
+
+export interface CalendarTime {
+  date: string;
+  start: number;
+  end: number;
+}
+
+export interface CalendarTaskInput extends CalendarTime {
+  taskId: string;
+  assignment?: true;
+}
+
+export interface CalendarTaskBlock extends CalendarTaskInput {
+  id: string;
+}
+
+export type CalendarBlockUpdate = CalendarTaskBlock & {
+  trimmedBlocks?: CalendarTaskBlock[];
+  removedBlockIds?: string[];
+  trimmedMinutes?: number;
+};
+
+export interface ProjectFile {
+  id: string;
+  taskId: string | null;
+  name: string;
+  size: number;
+  createdAt: string;
 }
 
 const TOKEN_KEY = 'lifeos_token';
@@ -182,24 +222,45 @@ export const getToken = () => localStorage.getItem(TOKEN_KEY);
 export const setToken = (token: string | null) =>
   token ? localStorage.setItem(TOKEN_KEY, token) : localStorage.removeItem(TOKEN_KEY);
 
-export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function apiResponse(path: string, options: RequestInit = {}): Promise<Response> {
   const headers = new Headers(options.headers);
   if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   const token = getToken();
   if (token) headers.set('Authorization', `Bearer ${token}`);
   const response = await fetch(`${API_BASE_URL}/api${path}`, { ...options, headers });
-  if (response.status === 204) return undefined as T;
-  const payload = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
   if (!response.ok) {
+    const payload = (await response.json().catch(() => null)) as { error?: { message?: string; code?: string } } | null;
     if (response.status === 401 && path !== '/auth/login' && path !== '/auth/register') {
       setToken(null);
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('lifeos:unauthorized'));
       }
     }
-    throw new Error(payload?.error?.message || 'Không thể kết nối tới máy chủ.');
+    throw Object.assign(new Error(payload?.error?.message || 'Không thể kết nối tới máy chủ.'), { code: payload?.error?.code });
   }
-  return payload as T;
+  return response;
+}
+
+export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const response = await apiResponse(path, options);
+  if (response.status === 204) return undefined as T;
+  return await response.json().catch(() => null) as T;
+}
+
+export const uploadWorkspaceFile = (path: string, file: File) => api<ProjectFile>(`${path}/files?name=${encodeURIComponent(file.name)}`, {
+  method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+});
+
+export async function downloadProjectFile(workspacePath: string, file: Pick<ProjectFile, 'id' | 'name'>) {
+  const response = await apiResponse(`${workspacePath}/files/${file.id}`);
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = file.name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
 export function signIn(email: string, password: string, mode: 'login' | 'register', fullName?: string) {
@@ -213,14 +274,5 @@ export function changePassword(currentPassword: string, newPassword: string) {
   return api<void>('/profile/password', {
     method: 'PUT',
     body: JSON.stringify({ currentPassword, newPassword }),
-  });
-}
-
-export function updatePersonalState(
-  patch: Partial<Pick<PersonalState, 'coins' | 'growthXP' | 'streak' | 'selectedSeed' | 'shopItems' | 'history'>>,
-) {
-  return api<void>('/personal/state', {
-    method: 'PUT',
-    body: JSON.stringify(patch),
   });
 }

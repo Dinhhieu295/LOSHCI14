@@ -10,9 +10,18 @@ export class StudyService {
     return this.repository.listStudyItems(userId, resource);
   }
 
+  assertCourseIdentityAvailable(userId: string, fields: { name?: string; code?: string }, courseId?: string) {
+    return this.repository.assertCourseIdentityAvailable(userId, fields, courseId);
+  }
+
   async create(userId: string, resource: StudyResourceName, input: Record<string, unknown>): Promise<StudyItem> {
     await this.ensureCourseOwnership(userId, input);
     return this.repository.createStudyItem(userId, resource, input, randomUUID(), new Date().toISOString());
+  }
+
+  createCourseWithSession(userId: string, course: Record<string, unknown>, session: Record<string, unknown>) {
+    return this.repository.createStudyItem(userId, 'courses', course, randomUUID(), new Date().toISOString(),
+      { id: randomUUID(), data: session });
   }
 
   async update(userId: string, resource: StudyResourceName, id: string, patch: Record<string, unknown>): Promise<StudyItem> {
@@ -38,14 +47,13 @@ export class StudyService {
     const courses = semester ? allCourses.filter((course) => course.semester === semester) : allCourses;
     const courseIds = new Set(courses.map(course => course.id));
     const assignments = semester ? allAssignments.filter(item => courseIds.has(String(item.courseId))) : allAssignments;
-    const studyHours = courses.reduce((sum, course) => {
-      const logged = logs.filter(log => log.courseId === course.id).reduce((minutes, log) => minutes + Number(log.durationMinutes), 0) / 60;
-      return sum + Math.max(Number(course.studyHours ?? 0), logged);
-    }, 0) + (semester ? 0 : logs.filter(log => !log.courseId).reduce((minutes, log) => minutes + Number(log.durationMinutes), 0) / 60);
+    const loggedMinutes = logs.reduce((sum, log) =>
+      (log.courseId ? courseIds.has(String(log.courseId)) : !semester) ? sum + Number(log.durationMinutes) : sum, 0);
+    const timedSeconds = courses.reduce((sum, course) => sum + Number(course.trackedSeconds ?? 0), 0);
     return {
       semester: semester ?? null,
       activeCourses: courses.filter((course) => course.status === 'Active').length,
-      totalStudyHours: Number(studyHours.toFixed(1)),
+      totalStudyHours: Number(((loggedMinutes * 60 + timedSeconds) / 3600).toFixed(1)),
       targetStudyHours: courses.reduce((sum, course) => sum + Number(course.aimStudyHours ?? 0), 0),
       pendingAssignments: assignments.filter((item) => item.status !== 'Completed').length,
       assignments: assignments.length,

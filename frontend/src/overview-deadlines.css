@@ -1,0 +1,145 @@
+.overview-deadlines {
+  --deadline-line: #e1e8df;
+  --deadline-ink: #25362b;
+  --deadline-muted: #526659;
+  --deadline-tint: #edf4ed;
+  --deadline-active: #dcecdf;
+  --deadline-danger: #a24432;
+  --deadline-urgent: #83541a;
+  margin-bottom: 16px;
+}
+
+:root[data-theme='dark'] .overview-deadlines {
+  --deadline-line: var(--dark-border);
+  --deadline-ink: var(--dark-text);
+  --deadline-muted: var(--dark-muted);
+  --deadline-tint: var(--dark-surface-raised);
+  --deadline-active: #334c3b;
+  --deadline-danger: #f0a790;
+  --deadline-urgent: #f4c585;
+}
+
+.overview-deadlines-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.overview-deadlines-header h2 {
+  margin: 0;
+  font: 750 21px/1.2 var(--serif);
+  color: var(--deadline-ink);
+}
+
+.overview-deadlines-filters {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--deadline-line);
+  border-radius: 10px;
+}
+
+.overview-deadlines-filters button {
+  min-height: 33px;
+  padding: 4px 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  color: var(--deadline-muted);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.overview-deadlines-filters button[aria-pressed='true'] {
+  background: var(--deadline-active);
+  color: var(--deadline-ink);
+}
+
+.overview-deadline-groups {
+  display: grid;
+  align-items: start;
+  gap: 12px;
+}
+
+@media (min-width: 1160px) {
+  .overview-deadline-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .overview-deadline-group:only-child { grid-column: 1 / -1; }
+}
+
+.overview-deadline-group {
+  --deadline-state: var(--deadline-muted);
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--deadline-line);
+  border-radius: 12px;
+}
+
+.overview-deadline-group[data-bucket='overdue'] { --deadline-state: var(--deadline-danger); }
+.overview-deadline-group[data-bucket='today'] { --deadline-state: var(--deadline-urgent); }
+
+.overview-deadline-group h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 9px 12px;
+  background: var(--deadline-tint);
+  color: var(--deadline-ink);
+  font: 750 14px/1.4 var(--serif);
+}
+
+.overview-deadline-group h3 span { color: var(--deadline-state); }
+.overview-deadline-group ul { list-style: none; margin: 0; padding: 0; }
+.overview-deadline-group li { border-top: 1px solid var(--deadline-line); }
+
+.overview-deadline-row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  min-height: 60px;
+  color: var(--deadline-ink);
+  text-decoration: none;
+}
+
+.overview-deadline-row:hover { background: var(--deadline-tint); }
+.overview-deadline-row:focus-visible { outline: 2px solid var(--deadline-muted); outline-offset: -2px; }
+
+.overview-deadline-icon {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  background: var(--deadline-tint);
+  color: var(--deadline-muted);
+}
+
+.overview-deadline-copy, .overview-deadline-date { display: grid; gap: 3px; line-height: 1.3; }
+.overview-deadline-copy { overflow-wrap: anywhere; }
+.overview-deadline-copy strong { font-size: 14px; }
+.overview-deadline-copy small, .overview-deadline-date time { font-size: 12px; color: var(--deadline-muted); }
+.overview-deadline-date { text-align: right; font-variant-numeric: tabular-nums; }
+.overview-deadline-date strong { font-size: 13px; color: var(--deadline-state); }
+.overview-deadline-arrow { color: var(--deadline-muted); }
+.overview-deadline-more { margin: 9px 12px; }
+
+.overview-deadlines .overview-deadlines-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px;
+  margin: 0;
+  border-radius: 9px;
+  background: var(--deadline-tint);
+  color: var(--deadline-muted);
+  font-size: 14px;
+}
+
+@media (max-width: 480px) {
+  .overview-deadline-row { grid-template-columns: minmax(0, 1fr) auto; gap: 7px; padding-inline: 10px; }
+  .overview-deadline-icon, .overview-deadline-arrow { display: none; }
+}

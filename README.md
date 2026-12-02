@@ -1,180 +1,166 @@
 ﻿# LifeOS
 
-Ứng dụng quản lý nhịp sống cá nhân, dự án và việc học. LifeOS giúp người dùng theo dõi mục tiêu, công việc, lịch học và thói quen trong một không gian thống nhất.
+LifeOS là ứng dụng web tiếng Việt dành cho sinh viên muốn quản lý việc học, dự án và lịch cá nhân ở cùng một nơi. Mỗi tài khoản có dữ liệu riêng. Trang **Tổng quan** giúp người dùng xem các hạn chót và tiến độ trước khi mở chi tiết từng môn học, dự án hoặc công việc.
 
-## 1. Thông tin học phần Tương tác người - máy
+## Tính năng
 
-- **Học phần:** Tương tác người - máy
-- **Mã lớp:** INT2041 1
-- **Giảng viên:** Ngô Thị Duyên
-- **Thành viên nhóm:**
-
-| Họ và tên | MSSV |
+| Khu vực | Có thể làm gì |
 |---|---|
-| Trần Đình Hiếu | 23021555 |
-| Hồ Văn Tiến Nguyên | 23021649 |
-| Bùi Quang Huy | 23021571 |
-| Nguyễn Mạnh Hoàng | 24021489 |
-## 2. Giới thiệu dự án
+| **Tổng quan** | Xem tóm tắt tiến độ dự án, kết quả học tập và hạn chót sắp tới. |
+| **Học tập** | Quản lý môn học, buổi học, bài tập, kỳ thi, ghi chú, tài liệu và số buổi vắng. Theo dõi điểm theo trọng số và ghi thời lượng tự học trong **Nhật ký học**. Mục **Bài tập** gom hạn nộp từ nhiều môn. |
+| **Dự án** | Chia dự án thành công việc, đặt hạn và mức ưu tiên, thiết lập phụ thuộc giữa các công việc trong cùng dự án và đính kèm tài liệu. Tab **Hạn task** gom hạn từ nhiều dự án. |
+| **Thời khóa biểu** | Duyệt theo tuần hoặc xem tổng quan bốn tuần. Xem buổi học, sự kiện cá nhân, hạn chót và phiên làm việc trên cùng lịch. Đặt giờ rảnh, kéo thả phiên hoặc xem trước lịch gợi ý rồi lưu. |
+| **Công việc** | Quản lý việc cá nhân diễn ra một lần và lịch làm việc lặp hàng tuần. Công việc linh hoạt có thể đưa vào hàng đợi để xếp giờ sau. |
+| **Trợ lý LifeOS** | Đặt câu hỏi về dữ liệu tài khoản, mở chat trong ngữ cảnh môn học hoặc dự án và xem lại đề xuất trước khi áp dụng. |
+| **Tài khoản và giao diện** | Đăng ký, đăng nhập, cập nhật hồ sơ, đổi mật khẩu, tìm kiếm và chuyển giữa giao diện sáng và tối. |
 
-LifeOS là ứng dụng web hỗ trợ người dùng tổ chức các khía cạnh thường ngày như kế hoạch dự án, nhiệm vụ và học tập. Trang Tổng quan tóm tắt tiến độ, còn các khu vực Dự án, Học tập và Cá nhân cung cấp công cụ quản lý chi tiết. Dữ liệu được lưu ở backend và gắn với tài khoản người dùng.
+### Bắt đầu sử dụng
 
-## 3. Chức năng chính
+1. Đăng ký tài khoản trên màn hình đăng nhập.
+2. Vào **Học tập**, tạo môn và thêm các buổi học, bài tập hoặc kỳ thi. Thêm đầu điểm và trọng số nếu muốn theo dõi kết quả môn.
+3. Vào **Dự án**, tạo dự án rồi thêm công việc và hạn chót. Có thể tạo việc cá nhân riêng trong **Công việc**.
+4. Vào **Thời khóa biểu**, khai báo giờ rảnh và xếp thời gian làm việc. Khi dùng gợi ý, xem lại và chỉnh các phiên trước khi lưu.
+5. Quay lại **Tổng quan** để theo dõi các hạn sắp đến.
 
-- **Tài khoản:** đăng ký, đăng nhập, xác thực phiên và đăng xuất.
-- **Tổng quan:** xem số liệu dự án, tiến độ học tập, chuỗi ngày, hạt giống và bài tập đang chờ.
-- **Dự án và task:** tạo, sửa, xóa dự án/task; cập nhật trạng thái, hạn và mức ưu tiên; tìm kiếm dự án/task; bật hoặc tắt nhắc hạn.
-- **Học tập:** quản lý môn học, buổi học trong tuần, thời khóa biểu và bài tập; theo dõi tiến độ và thời hạn.
-- **Thời gian tự học:** bấm giờ, tạm dừng/tiếp tục, lưu study log và xem heatmap theo tuần.
-- **Cá nhân:** cập nhật hồ sơ, xem chuỗi ngày/XP/hạt giống và sử dụng hạt giống.
-- **Trải nghiệm giao diện:** chuyển chế độ sáng/tối, hỗ trợ menu ở màn hình di động.
+## Chạy nhanh bằng Docker
 
-## 4. Công nghệ sử dụng
+Cài Docker và Docker Compose. Clone dự án rồi chạy từ thư mục gốc.
 
-| Thành phần | Công nghệ |
-|---|---|
-| Frontend | React 19, TypeScript, Vite, CSS, Lucide React |
-| Backend/API | Node.js, Express 5, TypeScript, Zod |
-| Truy cập dữ liệu | Kysely |
-| Cơ sở dữ liệu | PostgreSQL 17 |
-| Kiểm thử tự động | Playwright Test, Chromium |
-| Đóng gói/chạy dịch vụ | Docker Compose, Nginx |
-
-Backend dùng bearer token cho phiên đăng nhập; mật khẩu được băm bằng scrypt và token phiên chỉ được lưu dưới dạng SHA-256 hash.
-
-## 5. Kiến trúc
-
-Frontend gọi REST API bằng JSON. API xử lý xác thực và kiểm tra dữ liệu ở route, chuyển quy tắc nghiệp vụ tới các service, rồi truy cập PostgreSQL qua repository và Kysely.
-
-```mermaid
-flowchart LR
-    Browser[React / Vite] -->|HTTP JSON, bearer token| API[Express REST API]
-    API --> Routes[Routes và validation]
-    Routes --> Services[Application services]
-    Services --> Repositories[Repository ports]
-    Repositories --> Kysely[Kysely repository]
-    Kysely --> DB[(PostgreSQL)]
-```
-
-Migration database nằm trong `backend/src/database/migrations/`. Với Docker Compose, API chạy migration trước khi khởi động server.
-
-## 6. Cấu trúc thư mục
-
-```text
-lifeOS-main/
-├── backend/
-│   └── src/
-│       ├── application/       # Services, model và repository ports
-│       ├── database/          # Kết nối, migration và seed dữ liệu demo
-│       ├── infrastructure/   # Repository dùng Kysely
-│       ├── middleware/        # Xác thực và xử lý lỗi
-│       └── routes/            # Các REST API
-├── frontend/
-│   └── src/                   # React pages, API client, styles
-├── test/
-│   ├── lifeos.spec.ts         # Kiểm thử Playwright giao diện và API
-│   └── KICH-BAN-KIEM-THU.md   # Kịch bản kiểm thử thủ công
-├── docker-compose.yml
-├── render.yaml
-└── README.md
-```
-
-## 7. Cài đặt và chạy dự án
-
-### Yêu cầu
-
-- Node.js 22 trở lên và npm.
-- Docker Desktop với Docker Compose.
-
-### Chạy toàn bộ ứng dụng bằng Docker
-
-Từ thư mục gốc dự án:
-
-```powershell
+```sh
+git clone https://github.com/Dinhhieu295/LOSHCI14.git
+cd LOSHCI14
 docker compose up --build -d
-```
-
-- Frontend: <http://localhost:5173>
-- API health check: <http://localhost:4000/health>
-- PostgreSQL: `localhost:5432` (chỉ dùng cho phát triển cục bộ)
-
-Kiểm tra dịch vụ:
-
-```powershell
 docker compose ps
 ```
 
-### Chạy chế độ phát triển
+| Dịch vụ | Địa chỉ mặc định |
+|---|---|
+| Ứng dụng | [http://localhost:5173](http://localhost:5173) |
+| API health check | [http://localhost:4000/health](http://localhost:4000/health) |
+| PostgreSQL cục bộ | `127.0.0.1:5432` |
 
-Khởi động PostgreSQL:
+Compose khởi động PostgreSQL trước. Backend chạy migration rồi khởi động Express. Nginx phục vụ frontend và chuyển tiếp các yêu cầu API. Dữ liệu PostgreSQL nằm trong Docker volume để có thể dùng lại sau khi dừng và khởi động container.
 
-```powershell
-docker compose up -d db
+Khi cần xem log hoặc dừng ứng dụng:
+
+```sh
+docker compose logs --tail=100 api db frontend
+docker compose stop
 ```
 
-Trong terminal backend:
+## Phát triển cục bộ
+
+Cần Node.js 22 trở lên, npm và PostgreSQL. Ví dụ dưới đây dùng PowerShell và chỉ chạy PostgreSQL bằng Docker.
+
+Từ thư mục gốc, khởi động cơ sở dữ liệu:
+
+```powershell
+docker compose up -d --wait db
+```
+
+Mở terminal cho backend:
 
 ```powershell
 cd backend
-Copy-Item .env.example .env
-npm install
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+npm ci
 npm run db:migrate
 npm run dev
 ```
 
-Trong terminal frontend:
+Mở terminal khác từ thư mục gốc cho frontend:
 
 ```powershell
 cd frontend
-Copy-Item .env.example .env
-npm install
+npm ci
 npm run dev
 ```
 
-Frontend chạy ở `http://localhost:5173` và Vite proxy `/api` tới backend ở cổng `4000`.
+Mở [LifeOS](http://localhost:5173). Vite chuyển tiếp `/api` và `/health` tới backend ở `http://127.0.0.1:4000`. Có thể dùng PostgreSQL sẵn có bằng cách đặt `DATABASE_URL` trong `backend/.env` trước khi chạy migration.
 
-### Tài khoản demo
-
-Sau khi migration database, có thể tạo dữ liệu demo:
+Để xác nhận backend kết nối được với cơ sở dữ liệu:
 
 ```powershell
-cd backend
-npm run db:seed:demo
+Invoke-RestMethod http://localhost:4000/health
 ```
 
-- Email: `demo@lifeos.local`
-- Mật khẩu: `LifeOS123!`
+Kết quả dự kiến:
 
-## 8. Kiểm thử và kết quả
-
-Bộ test Playwright nằm tại `test/lifeos.spec.ts`, gồm các test giao diện riêng theo chức năng và test API. Sau khi ứng dụng và PostgreSQL hoạt động, từ thư mục gốc chạy:
-
-```powershell
-npm.cmd install
-$env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $env:TEMP 'lifeos-playwright-browsers'
-npm.cmd exec -- playwright test test/lifeos.spec.ts --reporter=list
+```json
+{"status":"ok","database":"postgres"}
 ```
 
-Nếu Chromium chưa được cài trong thư mục trên, cài bằng:
+Chạy `npm run build` trong từng thư mục `backend/` và `frontend/` để tạo bản build tương ứng trong `dist/`.
 
-```powershell
-npm.cmd exec -- playwright install chromium
+### Xử lý lỗi khởi động
+
+| Hiện tượng | Cách kiểm tra |
+|---|---|
+| Docker báo lỗi kết nối daemon | Mở Docker Desktop, chờ engine sẵn sàng rồi chạy lại lệnh Compose. |
+| API báo không kết nối được PostgreSQL | Kiểm tra `docker compose ps db`, cổng PostgreSQL và `DATABASE_URL` trong môi trường đang chạy backend. |
+| API báo thiếu bảng hoặc cột | Chạy `npm run db:migrate` trong `backend/` với đúng kết nối PostgreSQL. |
+| Frontend mở được nhưng yêu cầu API lỗi | Kiểm tra `/health` trực tiếp trên backend, cấu hình đích proxy và log API. Nếu dùng hai origin khác nhau, kiểm tra `CORS_ORIGIN`. |
+
+## Cấu hình môi trường
+
+Xem [mẫu backend](backend/.env.example) và [mẫu frontend](frontend/.env.example). Lưu chuỗi kết nối, khóa mã hóa và khóa API trong môi trường chạy ứng dụng hoặc trình quản lý bí mật của dịch vụ triển khai.
+
+| Biến | Vai trò |
+|---|---|
+| `DATABASE_URL` | Chuỗi kết nối PostgreSQL mà backend và migration sử dụng. |
+| `HOST`, `PORT` | Địa chỉ và cổng backend lắng nghe. Mặc định cục bộ là `127.0.0.1:4000`. |
+| `CORS_ORIGIN` | Origin frontend mà API cho phép. Mặc định là `http://localhost:5173`. |
+| `SESSION_TTL_DAYS` | Thời hạn phiên đăng nhập theo ngày. Mặc định là 30. |
+| `VITE_API_PROXY` | Đích proxy của Vite khi phát triển. Đặt trong môi trường tiến trình trước khi chạy `npm run dev` nếu cần đổi đích. |
+| `VITE_API_URL` | Origin công khai của API khi build frontend để triển khai riêng. |
+| `ASSISTANT_SETTINGS_KEY` | Khóa bí mật của backend để mã hóa API key do người dùng lưu. |
+| `OPENAI_API_KEY`, `OPENAI_MODEL` | Cấu hình OpenAI mặc định tùy chọn ở backend. |
+| `OLLAMA_URL`, `OLLAMA_MODEL`, `OLLAMA_API_KEY` | URL và model của máy chủ Ollama do người vận hành cấu hình. Đặt khóa máy chủ nếu endpoint yêu cầu xác thực. |
+
+## Trợ lý AI
+
+LifeOS hỗ trợ OpenAI, Google Gemini, GroqCloud và Ollama. Sau khi đăng nhập, mở **Cài đặt → Trợ lý AI** để chọn kết nối.
+
+- **Nhà cung cấp qua API** yêu cầu khóa của nhà cung cấp. Để backend lưu API key cá nhân, đặt `ASSISTANT_SETTINGS_KEY` thành giá trị ngẫu nhiên từ 32 ký tự trở lên. Giữ giá trị này qua các lần khởi động hoặc triển khai để đọc được khóa đã lưu.
+- **Ollama** nhận API key cá nhân và model từ [danh mục Ollama Cloud](https://ollama.com/search?c=cloud). Để dùng model tự vận hành, cấu hình `OLLAMA_URL` thành endpoint mà backend truy cập được và đặt tên model bằng `OLLAMA_MODEL`. Nếu backend chạy cùng máy với Ollama, có thể dùng `http://127.0.0.1:11434`.
+
+Nút **Trợ lý** mở chat chung hoặc chat của môn học hay dự án đang xem. Ví dụ, khi nhập “Tạo dự án Thiết kế giao diện”, LifeOS hiện đề xuất để người dùng kiểm tra rồi chọn **Áp dụng** hoặc **Bỏ qua**. Tệp lưu vào không gian làm việc có giới hạn 10 MB mỗi tệp. Tệp gửi để phân tích có giới hạn 6 MB và định dạng hỗ trợ tùy kết nối. Nội dung chat, dữ liệu liên quan đến yêu cầu và tệp dùng để phân tích có thể được gửi tới nhà cung cấp đã chọn.
+
+## Kiến trúc
+
+Frontend dùng React 19, TypeScript, Vite và Lucide React. Backend dùng Express 5, TypeScript và Zod. Repository dùng Kysely để truy cập PostgreSQL 17. Phiên đăng nhập dùng bearer token. Backend băm mật khẩu bằng scrypt và lưu giá trị băm của token phiên.
+
+```mermaid
+flowchart LR
+    Web["React frontend"] -->|"REST API · JSON"| API["Express routes"]
+    API --> Services["Application services"]
+    Services --> Repository["Kysely repositories"]
+    Repository --> DB[("PostgreSQL")]
 ```
 
-**Kết quả chạy gần nhất: 11/11 test Passed.**
+| Đường dẫn | Nội dung |
+|---|---|
+| `frontend/src/` | Màn hình React, thành phần giao diện và API client |
+| `backend/src/routes/` | Route xác thực, hồ sơ, dự án, học tập, công việc và lịch |
+| `backend/src/application/` | Model, quy tắc nghiệp vụ và giao diện repository |
+| `backend/src/infrastructure/` | Repository truy cập PostgreSQL |
+| `backend/src/database/migrations/` | Thay đổi lược đồ cơ sở dữ liệu theo phiên bản |
+| `backend/src/assistant/` | Kết nối AI, thao tác và bản xem trước đề xuất |
+| `docker-compose.yml` | Các dịch vụ chạy cục bộ |
+| `render.yaml` | Blueprint triển khai frontend và API trên Render |
 
-| # | Nhóm | Nội dung kiểm thử | Kết quả gần nhất |
-|---:|---|---|---|
-| 1 | Chức năng | Đăng nhập lại và đăng xuất | Passed |
-| 2 | Chức năng | Hiển thị Tổng quan và lưu giao diện tối sau khi tải lại | Passed |
-| 3 | Chức năng | Tạo, sửa, hoàn thành, tìm kiếm và xóa dự án cùng task | Passed |
-| 4 | Chức năng | Bật/tắt nhắc hạn task | Passed |
-| 5 | Chức năng | Thêm môn và lịch học, sửa/xóa buổi học, xem thời khóa biểu | Passed |
-| 6 | Chức năng | Tạo, sửa, hoàn tất/khôi phục và xóa bài tập | Passed |
-| 7 | Chức năng | Bấm giờ tự học, tạm dừng/tiếp tục và lưu study log | Passed |
-| 8 | Chức năng | Sửa hồ sơ, chi hạt giống và điều hướng trên mobile | Passed |
-| 9 | API | Health, đăng ký, đăng nhập sai, xác thực và thu hồi phiên | Passed |
-| 10 | API | CRUD dự án/task, validation và ngăn truy cập chéo tài khoản | Passed |
-| 11 | API | CRUD tài nguyên học tập, quyền môn học, hồ sơ và trạng thái cá nhân | Passed |
+## Triển khai trên Render
 
-Trạng thái này phản ánh lần chạy Playwright gần nhất trong môi trường phát triển; chạy lại lệnh phía trên để cập nhật kết quả.
+1. Chuẩn bị cơ sở dữ liệu PostgreSQL, chẳng hạn một cơ sở dữ liệu trên Neon. Lấy chuỗi kết nối có TLS theo cấu hình của nhà cung cấp.
+2. Tạo Blueprint từ nhánh GitHub chứa [render.yaml](render.yaml). Nhập chuỗi kết nối vào biến `DATABASE_URL` của dịch vụ API.
+3. Blueprint lấy origin frontend cho `CORS_ORIGIN`, đưa origin API vào bản build frontend và chạy migration khi API khởi động.
+4. Mở `/health` trên URL API để kiểm tra PostgreSQL. Sau đó mở URL frontend và đăng ký tài khoản.
+
+## Nhóm thực hiện
+
+Dự án thuộc học phần **Tương tác người – máy**, lớp **INT2041 1**, giảng viên **Ngô Thị Duyên**.
+
+- Trần Đình Hiếu
+- Hồ Văn Tiến Nguyên
+- Bùi Quang Huy
+- Nguyễn Mạnh Hoàng
