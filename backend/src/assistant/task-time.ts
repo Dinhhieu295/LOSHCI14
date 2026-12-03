@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { parseClockMinutes } from '../application/clock.js';
 
 const dateOnly = z.iso.date();
 const dayPattern = /(?<![\p{L}\d])(?:hôm nay|nay|(?:ngày\s+)?(?:mai|mốt)|ngày kia|thứ\s+(?:hai|ba|tư|năm|sáu|bảy|[2-7])|chủ nhật|(?:ngày\s+)?(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}(?:\/\d{4})?))(?![\p{L}\d])/gu;
@@ -31,6 +32,8 @@ function readClock(text: string, inferredPeriod?: string) {
   const periodMatch = periodAtEnd(text);
   const period = periodMatch?.[1] ?? inferredPeriod;
   const clock = (periodMatch ? text.slice(0, periodMatch.index) : text).trim();
+  const explicitClock = parseClockMinutes(clock);
+  if (explicitClock !== undefined && (!period || /[ap]m$/iu.test(clock))) return explicitClock;
   const match = clockPattern.exec(clock);
   if (!match) return undefined;
   let hour = Number(match[1]);
@@ -70,8 +73,9 @@ export function readTaskTime(input: string, now: string): TaskTime {
   const end = last ? readClock(last, periodAtEnd(first!)?.[1])
     : duration ? start + Number(duration[2]) * (duration[3] === 'phút' ? 1 : 60)
       : undefined;
-  if (((last || duration) && end === undefined) || (end !== undefined && (end > 1440 || end - start < 15))) return { invalid: true };
-  return { slot: { ...(date ? { date } : {}), start, ...(end === undefined ? {} : { end }) } };
+  const finish = last && end === 0 ? 1440 : end;
+  if (((last || duration) && finish === undefined) || (finish !== undefined && (finish > 1440 || finish - start < 15))) return { invalid: true };
+  return { slot: { ...(date ? { date } : {}), start, ...(finish === undefined ? {} : { end: finish }) } };
 }
 
 export function taskSlotReply({ date, start, end }: TaskSlot, period?: string) {

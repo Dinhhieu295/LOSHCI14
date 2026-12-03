@@ -1,4 +1,7 @@
-import type { Assignment, AvailabilityWindow, CalendarTime, Course, CourseGradeComponent, CourseSession, Exam, ScheduleItem, StudyPreference } from './api';
+import type { Assignment, AvailabilityWindow, CalendarSleepSchedule, CalendarTime, Course, CourseGradeComponent, CourseSession, Exam, ScheduleItem, SleepHours, SleepTime, StudyPreference } from './api';
+import { parseTimeRange } from './clock';
+
+export { parseTimeRange, timeLabel } from './clock';
 
 const gradeScale = [
   { minimum: 9, grade: 'A+', points: 4 },
@@ -47,19 +50,43 @@ export const weekdays = ['Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Th
 export const defaultAvailability: AvailabilityWindow[] = weekdays.map((_, index) => ({
   weekday: index + 1, start: '07:00', end: '22:00',
 }));
+export const allDayAvailability = defaultAvailability.map(({ weekday }) => ({ weekday, start: '00:00', end: '24:00' }));
 
 type Range = [number, number];
 
-export function parseTimeRange(value: string): Range | null {
-  const match = /^([01]?\d|2[0-3]):([0-5]\d)(?:\s*(?:-|–|—|đến|to)\s*([01]?\d|2[0-3]):([0-5]\d))?$/i.exec(value.trim());
-  if (!match) return null;
-  const start = Number(match[1]) * 60 + Number(match[2]);
-  const end = match[3] === undefined ? Math.min(1440, start + 60) : Number(match[3]) * 60 + Number(match[4]);
-  return start < end ? [start, end] : null;
+function minuteOf(time: string) {
+  const [hours, minutes] = time.split(':').map(Number);
+  return hours * 60 + minutes;
 }
 
-export function timeLabel(minutes: number) {
-  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+function sleepBounds(value: SleepTime) {
+  if (typeof value !== 'string' && value.mode === 'range') return [minuteOf(value.start), minuteOf(value.end)] as const;
+  const minute = minuteOf(typeof value === 'string' ? value : value.time);
+  return [minute, minute] as const;
+}
+
+const forwardMinutes = (start: number, end: number) => (end - start + 1440) % 1440;
+
+export function calendarAwakeWindow(hours: SleepHours) {
+  const [bedStart, bedEnd] = sleepBounds(hours.bedtime);
+  const [wakeStart, wakeEnd] = sleepBounds(hours.wakeTime);
+  const length = forwardMinutes(wakeEnd, bedStart);
+  const overlap = forwardMinutes(bedStart, bedEnd) + forwardMinutes(wakeStart, wakeEnd) > 1440 - length;
+  return { start: wakeEnd, length: overlap ? 0 : length };
+}
+
+export function calendarSleepTimes(date: string, sleep?: CalendarSleepSchedule | null): CalendarTime[] {
+  if (!sleep) return [];
+  const weekday = new Date(date + 'T12:00:00').getDay();
+  const hours = (weekday === 0 || weekday === 6) && sleep.weekend ? sleep.weekend : sleep.weekday;
+  const awake = calendarAwakeWindow(hours);
+  const afterWake = sleep.afterWakeMinutes ?? 0;
+  const length = awake.length - afterWake - (sleep.beforeSleepMinutes ?? 0);
+  if (length <= 0) return [{ date, start: 0, end: 1440 }];
+  const start = (awake.start + afterWake) % 1440;
+  const end = start + length;
+  if (end > 1440) return [{ date, start: end - 1440, end: start }];
+  return [{ date, start: 0, end: start }, { date, start: end, end: 1440 }].filter(({ start, end }) => start < end);
 }
 
 export function localDate(date: Date) {
@@ -92,9 +119,10 @@ export function getFreeDays(
     const day = new Date(startOn.getFullYear(), startOn.getMonth(), startOn.getDate() + index, 12);
     const date = localDate(day);
     const weekday = ((day.getDay() + 6) % 7) + 1;
-    const window = availability.find((entry) => entry.weekday === weekday);
-    const range = window && parseTimeRange(`${window.start} - ${window.end}`);
-    if (!range) return { date, available: false, slots: [] };
+    const windows = availability.filter((entry) => entry.weekday === weekday)
+      .map((window) => parseTimeRange(`${window.start} - ${window.end}`))
+      .filter((range): range is Range => range !== null).sort(([left], [right]) => left - right);
+    if (!windows.length) return { date, available: false, slots: [] };
     if (date < today) return { date, available: true, slots: [] };
 
     const busy = [
@@ -103,16 +131,18 @@ export function getFreeDays(
       ...schedule.filter((item) => item.date === date).map((item) => parseTimeRange(item.time)),
       ...blocked.filter((item) => item.date === date).map((item): Range => [item.start, item.end]),
     ].filter((entry): entry is Range => entry !== null).sort(([left], [right]) => left - right);
-    const [start, end] = range;
     const slots: Range[] = [];
-    let cursor = date === today ? Math.max(start, Math.ceil((now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60) / 5) * 5) : start;
-    for (const [busyStart, busyEnd] of busy) {
-      const gapEnd = Math.min(busyStart, end);
-      if (cursor < gapEnd) slots.push([cursor, gapEnd]);
-      cursor = Math.max(cursor, busyEnd);
-      if (cursor >= end) break;
+    const currentMinute = date === today ? Math.ceil((now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60) / 5) * 5 : 0;
+    for (const [start, end] of windows) {
+      let cursor = Math.max(start, currentMinute);
+      for (const [busyStart, busyEnd] of busy) {
+        const gapEnd = Math.min(busyStart, end);
+        if (cursor < gapEnd) slots.push([cursor, gapEnd]);
+        cursor = Math.max(cursor, busyEnd);
+        if (cursor >= end) break;
+      }
+      if (cursor < end) slots.push([cursor, end]);
     }
-    if (cursor < end) slots.push([cursor, end]);
     return { date, available: true, slots };
   });
 }

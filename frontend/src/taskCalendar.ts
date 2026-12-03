@@ -83,6 +83,38 @@ export function fixedTaskTimes(tasks: ProjectTask[], dates: string[]) {
   }));
 }
 
+export function calendarCommuteTimes(days: string[], sessions: CourseSession[], personalTasks: ProjectTask[]) {
+  const knownDays = new Set(days);
+  const nearby = new Set(days.flatMap((date) => [localDate(shiftDate(dateOf(date), -1)), date, localDate(shiftDate(dateOf(date), 1))]));
+  const shifts = personalTasks.filter((task) => task.category === 'employment' && task.commuteMinutes);
+  const classes = sessions.filter((session) => session.commuteMinutes);
+  const buffers = (slot: CalendarTime, minutes: number, id: string, title: string) => {
+    const { date, start, end } = slot;
+    const previous = localDate(shiftDate(dateOf(date), -1));
+    const next = localDate(shiftDate(dateOf(date), 1));
+    return [
+      { date: previous, start: 1440 + start - minutes, end: 1440 },
+      { date, start: Math.max(0, start - minutes), end: start },
+      { date, start: end, end: Math.min(1440, end + minutes) },
+      { date: next, start: 0, end: end + minutes - 1440 },
+    ].flatMap((time) => knownDays.has(time.date) && time.start < time.end
+      ? [{ ...time, id: `${id}-${time.date}-${time.start}`, title: `Giờ di chuyển quanh ${title}` }] : []);
+  };
+  return [...nearby].flatMap((date) => {
+    const day = weekdayOf(dateOf(date));
+    return [
+      ...classes.flatMap((session) => {
+        const range = session.weekday === day ? parseTimeRange(`${session.startTime}–${session.endTime}`) : null;
+        return range ? buffers({ date, start: range[0], end: range[1] }, session.commuteMinutes!, session.id, 'lịch học') : [];
+      }),
+      ...shifts.flatMap((task) => {
+        const slot = fixedTaskOccurrence(task, date);
+        return slot ? buffers(slot, task.commuteMinutes!, task.id, task.title) : [];
+      }),
+    ];
+  });
+}
+
 export interface WorkItem {
   task: Pick<ProjectTask, 'id' | 'title' | 'isDone' | 'status' | 'category' | 'fixedSlot' | 'plannedSlot' | 'dueDate' | 'estimate' | 'actual'>;
   group: { id: string | null; title: string };
@@ -91,6 +123,7 @@ export interface WorkItem {
 
 export interface QueueItem extends WorkItem {
   remaining: number | null;
+  hasScheduledTime: boolean;
 }
 
 const plannedPeriods = {
@@ -141,10 +174,13 @@ export function buildQueue(work: WorkItem[], blocks: CalendarTaskBlock[], now: D
     if (!undone(task) || task.fixedSlot || task.category === 'employment') return [];
     const estimate = durationMinutes(task.estimate);
     const booked = reserved.get(task.id) ?? { past: 0, future: 0 };
-    if (!estimate) return booked.past || booked.future ? [] : [{ ...item, remaining: null }];
-    const gap = estimate - Math.max(booked.past, durationMinutes(task.actual) ?? 0) - booked.future;
-    return gap > 0 ? [{ ...item, remaining: gap }] : [];
-  }).sort((a, b) => (a.task.dueDate ?? a.task.plannedSlot?.date ?? '9999')
+    const hasScheduledTime = booked.past + booked.future > 0;
+    const remaining = estimate
+      ? Math.max(0, estimate - Math.max(booked.past, durationMinutes(task.actual) ?? 0) - booked.future)
+      : hasScheduledTime ? 0 : null;
+    return [{ ...item, remaining, hasScheduledTime }];
+  }).sort((a, b) => Number(a.remaining === 0) - Number(b.remaining === 0) ||
+    (a.task.dueDate ?? a.task.plannedSlot?.date ?? '9999')
     .localeCompare(b.task.dueDate ?? b.task.plannedSlot?.date ?? '9999') ||
     a.task.title.localeCompare(b.task.title, 'vi'));
 }

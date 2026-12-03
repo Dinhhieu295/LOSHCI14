@@ -15,7 +15,7 @@ const studyResources = {
   exams: { table: 'exams', fields: { title: 'title', courseId: 'course_id', date: 'date', type: 'type', weight: 'weight', prepProgress: 'prep_progress' } },
   notes: { table: 'notes', fields: { title: 'title', courseId: 'course_id', content: 'content', date: 'note_date', tags: 'tags_json' } },
   schedule: { table: 'schedule_items', fields: { title: 'title', time: 'time', color: 'color', date: 'schedule_date' } },
-  'course-sessions': { table: 'course_sessions', fields: { courseId: 'course_id', weekday: 'weekday', startTime: 'start_time', endTime: 'end_time', periodStart: 'period_start', periodEnd: 'period_end', location: 'location', room: 'room', color: 'color' } },
+  'course-sessions': { table: 'course_sessions', fields: { courseId: 'course_id', weekday: 'weekday', startTime: 'start_time', endTime: 'end_time', commuteMinutes: 'commute_minutes', periodStart: 'period_start', periodEnd: 'period_end', location: 'location', room: 'room', color: 'color' } },
   'study-logs': { table: 'study_logs', fields: { courseId: 'course_id', date: 'log_date', durationMinutes: 'duration_minutes', note: 'note' } },
 } as const;
 
@@ -55,6 +55,7 @@ function mapTask(row: Record<string, any>): Task {
     id: row.id, projectId: row.project_id, title: row.title, priority: row.priority,
     category: row.category,
     fixedSlot,
+    ...(row.category === 'employment' ? { commuteMinutes: row.commute_minutes } : {}),
     ...(plannedSlot ? { plannedSlot } : {}),
     subtasksDone: row.subtasks_done, subtasksTotal: row.subtasks_total,
     // Older callers still read dueDate. The scheduled day is authoritative when present.
@@ -215,6 +216,7 @@ export class KyselyLifeOsRepository implements LifeOsRepositories {
       id, project_id: 'projectId' in scope ? scope.projectId : null,
       personal_user_id: 'personalUserId' in scope ? scope.personalUserId : null,
       category: 'personalUserId' in scope ? input.category ?? 'personal' : null,
+      commute_minutes: 'personalUserId' in scope && input.category === 'employment' ? input.commuteMinutes ?? 0 : 0,
       ...fixedSlotValues(input.fixedSlot),
       planned_slot_json: !input.fixedSlot && input.plannedSlot ? JSON.stringify(input.plannedSlot) : null,
       title: input.title, priority: input.priority,
@@ -249,7 +251,7 @@ export class KyselyLifeOsRepository implements LifeOsRepositories {
       actual: 'actual', startDay: 'start_day', durationDays: 'duration_days', baselineStart: 'baseline_start',
       baselineDuration: 'baseline_duration', isMilestone: 'is_milestone', dependencies: 'dependencies_json',
     };
-    const { category, fixedSlot = patch.plannedSlot ? null : undefined, plannedSlot, ...fieldsPatch } = patch;
+    const { category, fixedSlot = patch.plannedSlot ? null : undefined, plannedSlot, commuteMinutes, ...fieldsPatch } = patch;
     const updates: Record<string, unknown> = { updated_at: now };
     if ('personalUserId' in scope && category !== undefined) updates.category = category;
     for (const [key, value] of Object.entries(fieldsPatch)) {
@@ -265,11 +267,11 @@ export class KyselyLifeOsRepository implements LifeOsRepositories {
       .where(owner.column, '=', owner.id).returningAll().executeTakeFirst();
     const changesSchedule = fixedSlot !== undefined || plannedSlot !== undefined;
     const changesDate = changesSchedule || patch.dueDate !== undefined;
-    if ('personalUserId' in scope && (changesDate || category !== undefined || patch.isDone === false)) {
+    if ('personalUserId' in scope && (changesDate || category !== undefined || commuteMinutes !== undefined || patch.isDone === false)) {
       return db.transaction().execute(async (trx) => {
         await lockCalendar(trx, scope.personalUserId);
         const current = await trx.selectFrom('tasks').select([
-          'fixed_date', 'fixed_start_minute', 'fixed_end_minute', 'planned_slot_json', 'category', 'is_done', 'status',
+          'fixed_date', 'fixed_start_minute', 'fixed_end_minute', 'planned_slot_json', 'category', 'is_done', 'status', 'commute_minutes',
         ]).where('id', '=', taskId).where(owner.column, '=', owner.id).executeTakeFirst();
         if (!current) return undefined;
         const currentSlot = current.fixed_date && current.fixed_start_minute !== null && current.fixed_end_minute !== null
@@ -293,6 +295,9 @@ export class KyselyLifeOsRepository implements LifeOsRepositories {
         }
         const nextCategory = category ?? current.category;
         const weekly = nextCategory === 'employment';
+        if (category !== undefined || commuteMinutes !== undefined) {
+          updates.commute_minutes = weekly ? commuteMinutes ?? current.commute_minutes : 0;
+        }
         if (changesDate) {
           Object.assign(updates, fixedSlotValues(nextSlot));
           updates.planned_slot_json = !nextSlot && nextPlan && Object.keys(nextPlan).length ? JSON.stringify(nextPlan) : null;
@@ -407,7 +412,7 @@ export class KyselyLifeOsRepository implements LifeOsRepositories {
       const row = await (connection as any).insertInto(definition.table).values(values).returningAll().executeTakeFirstOrThrow();
       return mapStudyItem(resource, row);
     };
-    if (resource === 'courses' || (resource === 'assignments' && Array.isArray(item.dependencies) && item.dependencies.length)) {
+    if (resource === 'courses' || resource === 'course-sessions' || (resource === 'assignments' && Array.isArray(item.dependencies) && item.dependencies.length)) {
       return db.transaction().execute(async (trx) => {
         await lockCalendar(trx, userId);
         if (resource === 'courses') {
@@ -416,13 +421,16 @@ export class KyselyLifeOsRepository implements LifeOsRepositories {
             code: typeof item.code === 'string' ? item.code : undefined,
           }, undefined, trx);
         }
-        else await this.checkAssignmentDependencies(trx, userId, typeof item.courseId === 'string' ? item.courseId : null, id, item.dependencies as string[]);
+        else if (resource === 'assignments') {
+          await this.checkAssignmentDependencies(trx, userId, typeof item.courseId === 'string' ? item.courseId : null, id, item.dependencies as string[]);
+        }
         const saved = await create(trx);
         if (resource === 'courses' && firstSession) {
           const session = firstSession.data;
           await trx.insertInto('course_sessions').values({
             id: firstSession.id, user_id: userId, course_id: id, created_at: now, updated_at: now,
             weekday: Number(session.weekday), start_time: String(session.startTime), end_time: String(session.endTime),
+            commute_minutes: Number(session.commuteMinutes ?? 0),
             period_start: null, period_end: null,
             location: String(session.location ?? ''), room: String(session.room ?? ''), color: String(session.color ?? ''),
           }).execute();
@@ -444,6 +452,12 @@ export class KyselyLifeOsRepository implements LifeOsRepositories {
         .where('user_id', '=', userId).returningAll().executeTakeFirst();
       return row ? mapStudyItem(resource, row) : undefined;
     };
+    if (resource === 'course-sessions') {
+      return db.transaction().execute(async (trx) => {
+        await lockCalendar(trx, userId);
+        return update(trx);
+      });
+    }
     if (resource === 'courses' && ('status' in patch || 'name' in patch || 'code' in patch)) {
       return db.transaction().execute(async (trx) => {
         await lockCalendar(trx, userId);

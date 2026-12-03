@@ -58,6 +58,7 @@ import TimetablePage from './TimetablePage';
 import LifeOsAssistant from './LifeOsAssistant';
 import OverviewDeadlines, { type DeadlineTarget } from './OverviewDeadlines';
 import SettingsPage from './SettingsPage';
+import CalendarPreferencesDialog from './CalendarPreferencesDialog';
 import './profile.css';
 
 type Section = 'overview' | 'projects' | 'study' | 'calendar' | 'work' | 'personal' | 'settings';
@@ -221,6 +222,7 @@ export default function App() {
   const [calendarWeek, setCalendarWeek] = useState<string | null>(initialUrl.calendarWeek);
   const [calendarAvailability, setCalendarAvailability] = useState(initialUrl.calendarAvailability);
   const [planningRevision, setPlanningRevision] = useState(0);
+  const [habitSurvey, setHabitSurvey] = useState<{ userId: string; onboarding: boolean } | null>(null);
 
   const [mobileNav, setMobileNav] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -636,6 +638,7 @@ export default function App() {
     setToken(result.token);
     activeUserIdRef.current = result.user.id;
     setUser(result.user);
+    setHabitSurvey(mode === 'register' ? { userId: result.user.id, onboarding: true } : null);
   };
 
   const logout = async () => {
@@ -896,7 +899,7 @@ export default function App() {
               void loadData();
             }
           }} />
-        <div className="page-content">
+        <div className={section === 'calendar' ? 'page-content page-content-calendar' : 'page-content'}>
           {isOffline && (
             <div className="offline-banner" role="status">
               <WifiOff size={16} />
@@ -1044,11 +1047,22 @@ export default function App() {
               onWeekChange={(week) => navigateSection('calendar', { calendarWeek: week })}
               showAvailability={calendarAvailability}
               onAvailabilityChange={(show) => navigateSection('calendar', { calendarAvailability: show, replace: true })}
+              onEditPreferences={() => setHabitSurvey({ userId: user.id, onboarding: false })}
               onNotice={showNotice}
               onOpenCourse={(courseId) => navigateSection('study', { studyTab: courseId ? 'course-schedule' : 'courses', courseId: courseId ?? null })}
               onOpenAssignment={(assignment) => navigateSection('study', {
                 studyTab: 'assignments', courseId: assignment.courseId, assignmentId: assignment.id, examId: null, noteId: null,
               })}
+              onAssignmentUpdated={(saved) => setAssignments((existing) =>
+                existing.map((assignment) => assignment.id === saved.id ? saved : assignment))}
+              onTaskUpdated={(saved) => {
+                const projectId = saved.projectId;
+                if (projectId) {
+                  setTasksByProject((existing) => ({ ...existing,
+                    [projectId]: (existing[projectId] ?? []).map((task) => task.id === saved.id ? saved : task),
+                  }));
+                } else setPersonalTasks((existing) => existing.map((task) => task.id === saved.id ? saved : task));
+              }}
               onOpenTask={(projectId, taskId) => projectId
                 ? navigateSection('projects', { projectId, taskId })
                 : navigateSection('work', { workView: personalTasks.find((task) => task.id === taskId)?.category ?? 'personal', taskId })}
@@ -1083,9 +1097,16 @@ export default function App() {
             />
           )}
           {section === 'settings' && <SettingsPage key={user.id} dark={theme === 'dark'} reminders={remindersEnabled}
-            onTheme={(enabled) => setTheme(enabled ? 'dark' : 'light')} onReminders={toggleReminders} />}
+            onTheme={(enabled) => setTheme(enabled ? 'dark' : 'light')} onReminders={toggleReminders}
+            onEditCalendarPreferences={() => setHabitSurvey({ userId: user.id, onboarding: false })} />}
         </div>
       </main>
+      {habitSurvey?.userId === user.id && <CalendarPreferencesDialog key={user.id} onboarding={habitSurvey.onboarding}
+        onClose={() => setHabitSurvey(null)} onSaved={() => {
+          setHabitSurvey(null);
+          setPlanningRevision((revision) => revision + 1);
+          showNotice({ type: 'success', message: 'Đã lưu thói quen xếp lịch.' });
+        }} />}
     </div>
   );
 }

@@ -53,10 +53,10 @@ export function useCalendarDrag(onDrop: (source: DragSource, target: DragTarget)
     if (element && box && current.x >= box.left && current.x <= box.right && current.y >= box.top && current.y <= box.bottom) {
       const step = 12;
       const dx = current.x < box.left + 42 ? -step : current.x > box.right - 42 ? step : 0;
-      const dy = current.y < box.top + 58 ? -step : current.y > box.bottom - 42 ? step : 0;
-      element.scrollBy(dx, dy);
-    } else if (current.y < 40 || current.y > window.innerHeight - 40) {
-      window.scrollBy(0, current.y < 40 ? -10 : 10);
+      if (dx) element.scrollBy(dx, 0);
+    }
+    if (current.y < 54 || current.y > window.innerHeight - 48) {
+      window.scrollBy(0, current.y < 54 ? -12 : 12);
     }
     frame.current = requestAnimationFrame(scrollWhileDragging);
   };

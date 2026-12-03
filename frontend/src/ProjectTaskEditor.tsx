@@ -18,21 +18,21 @@ function createsCycle(tasks: ProjectTask[], editingId: string, dependencies: str
   return false;
 }
 
-export default function ProjectTaskEditor({ projectId, task, tasks, onClose, onSaved }: {
-  projectId: string;
+export default function ProjectTaskEditor({ projectId, task, tasks = [], onClose, onSaved }: {
+  projectId?: string;
   task?: ProjectTask;
-  tasks: ProjectTask[];
+  tasks?: ProjectTask[];
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (task: ProjectTask) => void;
 }) {
   const [title, setTitle] = useState(task?.title ?? '');
   const [dueDate, setDueDate] = useState(task?.dueDate ?? '');
-  const [estimate, setEstimate] = useState<number | null>(durationMinutes(task?.estimate ?? '') || null);
+  const [estimate, setEstimate] = useState<number | null>(() => durationMinutes(task?.estimate ?? '') || null);
   const [dependencies, setDependencies] = useState(task?.dependencies ?? []);
-  const [isMilestone, setIsMilestone] = useState(Boolean(task?.isMilestone || task?.durationDays === 0));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const candidates = tasks.filter((item) => item.id !== task?.id);
+  const label = projectId ? 'task' : 'công việc';
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -43,15 +43,17 @@ export default function ProjectTaskEditor({ projectId, task, tasks, onClose, onS
       return;
     }
     const payload = {
-      title: title.trim(), dueDate: dueDate || null, estimate: estimate ? `${estimate}m` : '0h',
-      dependencies: selected, isMilestone,
-      ...(isMilestone ? { durationDays: 0, ...(task ? {} : { baselineDuration: 0 }) }
-        : task?.durationDays === 0 ? { durationDays: 1 } : {}),
+      title: title.trim(),
+      estimate: estimate ? `${estimate}m` : '0h',
+      ...(projectId || dueDate !== (task?.dueDate ?? '') ? { dueDate: dueDate || null } : {}),
+      ...(projectId ? { dependencies: selected } : {}),
     };
     setSaving(true);
     setError('');
+    let saved: ProjectTask;
     try {
-      await api(`/projects/${projectId}/tasks${task ? `/${task.id}` : ''}`, {
+      const path = projectId ? `/projects/${projectId}/tasks` : '/tasks';
+      saved = await api<ProjectTask>(`${path}${task ? `/${task.id}` : ''}`, {
         method: task ? 'PATCH' : 'POST', body: JSON.stringify(payload),
       });
     } catch (reason) {
@@ -59,22 +61,23 @@ export default function ProjectTaskEditor({ projectId, task, tasks, onClose, onS
       setSaving(false);
       return;
     }
-    onSaved();
+    onSaved(saved);
   };
 
-  return <CalendarDialog title={task ? 'Sửa task' : 'Thêm task'} busy={saving} onClose={onClose}>
-    <form className="project-task-editor" onSubmit={(event) => void save(event)}>
-      <fieldset disabled={saving} className="project-task-fields">
-        <label className="planning-field project-task-name">Tên task
+  return <CalendarDialog title={`${task ? 'Sửa' : 'Thêm'} ${label}`} busy={saving} wide onClose={onClose}>
+    <form className="study-editor course-modal-editor" onSubmit={(event) => void save(event)}>
+      <fieldset disabled={saving} className="study-form-grid project-task-fields">
+        <label>Tên {label}
           <input value={title} onChange={(event) => setTitle(event.target.value)} autoFocus required maxLength={200} />
         </label>
-        <label className="planning-field">Ngày nộp
+        <label>{projectId ? 'Ngày nộp (tùy chọn)' : 'Ngày dự kiến (tùy chọn)'}
           <input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} />
         </label>
         <DurationField label="Thời lượng dự kiến" minutes={estimate} onChange={setEstimate} />
       </fieldset>
-      <details className="project-task-options" open={dependencies.length > 0 || undefined}>
+      {projectId && <details className="project-task-options" open={dependencies.length > 0 || undefined}>
         <summary>Phụ thuộc task cùng dự án{dependencies.length ? ` (${dependencies.length})` : ''}</summary>
+        {candidates.length > 0 && <p>Lịch gợi ý sẽ xếp các task được chọn trước task này.</p>}
         {candidates.length ? <div className="project-dependencies">
           {candidates.map((item) => {
             const checked = dependencies.includes(item.id);
@@ -86,13 +89,12 @@ export default function ProjectTaskEditor({ projectId, task, tasks, onClose, onS
             </label>;
           })}
         </div> : <p>Chưa có task khác trong dự án này.</p>}
-      </details>
-      <label className="project-milestone">
-        <input type="checkbox" checked={isMilestone} disabled={saving} onChange={(event) => setIsMilestone(event.target.checked)} /> Là cột mốc
-      </label>
+      </details>}
       {error && <p className="form-error" role="alert">{error}</p>}
-      <div className="planning-actions">
-        <button className="primary-button" disabled={saving || !title.trim()}>{task ? 'Lưu' : 'Tạo task'}</button>
+      <div className="study-editor-actions">
+        <button className="primary-button" disabled={saving || !title.trim()}>
+          {saving ? 'Đang lưu…' : task ? 'Lưu thay đổi' : `Thêm ${label}`}
+        </button>
         <button type="button" className="soft-button" onClick={onClose} disabled={saving}>Hủy</button>
       </div>
     </form>

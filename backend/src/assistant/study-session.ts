@@ -1,9 +1,10 @@
+import { formatClock } from '../application/clock.js';
 import { readTaskTime } from './task-time.js';
 
 const weekdayNames = ['hai', 'ba', 'tư', 'năm', 'sáu', 'bảy'];
 const weekdayPattern = /(?:^|\s)(?:thứ\s+([2-7]|hai|ba|tư|năm|sáu|bảy)(?=[\s,.;]|$)|(chủ nhật)(?=[\s,.;]|$))/iu;
 const coursePattern = /(?:^|[\s,])(?:(?:cho|của)\s+)?môn(?:\s+học)?\s+(.+?)(?=\s+(?:vào\s+)?(?:thứ\s+[2-7]|thứ\s+(?:hai|ba|tư|năm|sáu|bảy)|chủ nhật|(?:từ|lúc|tiết|phòng|tại)\s)|[,;]|$)/iu;
-const clock = '(?:\\d{1,2}(?::\\d{2}|\\s*(?:h|giờ)(?:\\s*\\d{1,2}(?:\\s*phút)?)?))(?:\\s*(?:sáng|trưa|chiều|tối))?';
+const clock = '(?:\\d{1,2}(?::\\d{2}|\\s*(?:h|giờ)(?:\\s*\\d{1,2}(?:\\s*phút)?)?))(?:\\s*(?:[ap]m\\b|sáng|trưa|chiều|tối))?';
 const timeRangePattern = new RegExp(`(${clock})\\s*(?:[-–—]|đến|tới)\\s*(${clock})`, 'iu');
 
 export function readStudySession(text: string, now: string) {
@@ -18,13 +19,12 @@ export function readStudySession(text: string, now: string) {
   const slot = time && 'slot' in time ? time.slot : undefined;
   const room = /(?:^|[\s,])phòng\s+([^,;]+?)(?=\s+(?:tại|cho\s+môn|của\s+môn|vào\s+thứ|thứ\s|tiết\s)|[,;]|$)/iu.exec(remaining)?.[1]
     ?.trim().replace(/[.!?]$/u, '');
-  const timeLabel = (value: number) => `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
   return {
     course,
     data: {
       ...(weekday ? { weekday } : {}),
-      ...(slot?.start !== undefined ? { startTime: timeLabel(slot.start) } : {}),
-      ...(slot?.end !== undefined && slot.end < 1440 ? { endTime: timeLabel(slot.end) } : {}),
+      ...(slot?.start !== undefined ? { startTime: formatClock(slot.start) } : {}),
+      ...(slot?.end !== undefined ? { endTime: formatClock(slot.end) } : {}),
       ...(room ? { room } : {}),
     },
   };

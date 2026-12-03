@@ -1,4 +1,5 @@
 import type { Generated } from 'kysely';
+import type { CalendarPeriod } from '../application/models.js';
 
 export type AiProvider = 'openai' | 'gemini' | 'groq' | 'ollama';
 
@@ -51,6 +52,7 @@ export interface TasksTable {
   fixed_date: string | null;
   fixed_start_minute: number | null;
   fixed_end_minute: number | null;
+  commute_minutes: Generated<number>;
   planned_slot_json: string | null;
   title: string;
   priority: string;
@@ -153,6 +155,7 @@ export interface CourseSessionsTable {
   weekday: number;
   start_time: string;
   end_time: string;
+  commute_minutes: Generated<number>;
   period_start: number | null;
   period_end: number | null;
   location: string;
@@ -195,6 +198,16 @@ export interface Database {
   personal_states: PersonalStatesTable;
   study_availability: { user_id: string; windows_json: string };
   study_feedback: { user_id: string; course_id: string; preference: 'more' | 'less' };
+  calendar_preferences: {
+    user_id: string;
+    period_order: CalendarPeriod[];
+    daily_minutes: number;
+    session_minutes: number;
+    adaptive: boolean;
+    sleep_json: Generated<string | null>;
+    break_minutes: Generated<number>;
+    focus_hours_json: Generated<string | null>;
+  };
   assistant_settings: {
     user_id: string;
     provider: AiProvider;
@@ -214,6 +227,7 @@ export interface Database {
     scheduled_date: string;
     start_minute: number;
     end_minute: number;
+    adapted_at: Generated<string | null>;
   };
   project_task_files: {
     id: string;

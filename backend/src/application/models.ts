@@ -54,6 +54,44 @@ export interface TaskBlockInput extends CalendarTime {
   assignment?: true;
 }
 
+export type CalendarPeriod = 'morning' | 'afternoon' | 'evening';
+
+export type SleepTime = string
+  | { mode: 'fixed' | 'irregular'; time: string }
+  | { mode: 'range'; start: string; end: string };
+
+export interface SleepHours {
+  bedtime: SleepTime;
+  wakeTime: SleepTime;
+}
+
+export interface CalendarSleepSchedule {
+  weekday: SleepHours;
+  weekend?: SleepHours;
+  afterWakeMinutes?: number;
+  beforeSleepMinutes?: number;
+}
+
+export interface FocusWindow {
+  start: string;
+  end: string;
+}
+
+export interface CalendarFocusHours {
+  preferred: FocusWindow;
+  fallback?: FocusWindow;
+}
+
+export interface CalendarPreferences {
+  periodOrder: CalendarPeriod[];
+  dailyMinutes: number;
+  sessionMinutes: number;
+  adaptive: boolean;
+  sleep?: CalendarSleepSchedule | null;
+  breakMinutes?: number;
+  focusHours?: CalendarFocusHours | null;
+}
+
 export type PlannedTaskTime = Partial<CalendarTime> & { period?: 'sáng' | 'trưa' | 'chiều' | 'tối' };
 
 export type TaskCategory = 'employment' | 'personal';
@@ -63,6 +101,7 @@ export interface Task {
   projectId: string | null;
   category: TaskCategory | null;
   fixedSlot: CalendarTime | null;
+  commuteMinutes?: number;
   plannedSlot?: PlannedTaskTime | null;
   title: string;
   priority: string;

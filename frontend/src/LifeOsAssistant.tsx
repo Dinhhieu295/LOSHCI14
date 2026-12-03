@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Bot, Paperclip, Send, X } from 'lucide-react';
 import { api, assistantProviders, downloadProjectFile, supportsAssistantPdf, uploadWorkspaceFile, type AiProvider, type AssistantStatus } from './api';
+import ClockInput from './ClockInput';
+import { parseClockMinutes } from './clock';
 import { timeLabel, weekdays } from './studyPlanning';
 
 type Message = { role: 'user' | 'assistant'; content: string };
@@ -83,6 +85,7 @@ function fieldValue(key: string, value: unknown): string {
   if (value === null || value === undefined) return 'Để trống';
   if (typeof value === 'boolean') return value ? 'Có' : 'Không';
   if ((key === 'start' || key === 'end') && typeof value === 'number') return timeLabel(value);
+  if (key === 'endTime' && value === '24:00') return '00:00';
   if (key === 'weekday' && typeof value === 'number') return weekdays[value - 1] ?? String(value);
   if (key === 'category') return value === 'employment' ? 'Việc làm hằng tuần' : 'Việc cá nhân';
   if (key === 'type' && typeof value === 'string') {
@@ -163,10 +166,11 @@ function DataDraftEditor({ change, disabled, onApply, onSkip, onTargetChange }: 
             {options.map((option) => <option key={option} value={option}>
               {field.optionLabels?.[option] ?? (field.key === 'weekday' ? weekdays[Number(option) - 1] : fieldValue(field.key, option))}
             </option>)}
-          </select> : field.key === 'content' || field.key === 'description' || field.key === 'bio' ? <textarea
+          </select> : time ? <ClockInput name={field.key} defaultValue={value} required={field.required} endOfDay={field.key === 'endTime'} />
+            : field.key === 'content' || field.key === 'description' || field.key === 'bio' ? <textarea
             name={field.key} defaultValue={value} required={field.required} maxLength={field.maxLength} rows={3} /> : <input
             name={field.key} defaultValue={value} required={field.required}
-            type={field.kind === 'number' ? 'number' : useDatePicker ? 'date' : time ? 'time' : 'text'} min={field.min} max={field.max}
+            type={field.kind === 'number' ? 'number' : useDatePicker ? 'date' : 'text'} min={field.min} max={field.max}
             step={field.kind === 'number' ? field.step ?? 'any' : undefined} maxLength={field.maxLength} />}
         </label>;
       })}
@@ -180,8 +184,8 @@ function DataDraftEditor({ change, disabled, onApply, onSkip, onTargetChange }: 
             <option value=""></option>
             {weekdays.map((day, index) => <option key={day} value={index + 1}>{day}</option>)}
           </select></label>
-          <label>Giờ bắt đầu<input type="time" name="schedule.startTime" required defaultValue={String(schedule?.startTime ?? '')} /></label>
-          <label>Giờ kết thúc<input type="time" name="schedule.endTime" required defaultValue={String(schedule?.endTime ?? '')} /></label>
+          <label>Giờ bắt đầu<ClockInput name="schedule.startTime" required defaultValue={String(schedule?.startTime ?? '')} /></label>
+          <label>Giờ kết thúc<ClockInput name="schedule.endTime" required endOfDay defaultValue={String(schedule?.endTime ?? '')} /></label>
           <label>Phòng<input name="schedule.room" maxLength={80} defaultValue={String(schedule?.room ?? '')} /></label>
         </fieldset>
       </>}
@@ -219,21 +223,13 @@ function TaskDraftEditor({ change, disabled, onApply, onSkip }: DraftEditorProps
     }
     const day = String(fields.get('date') ?? '');
     if (scheduled) {
-      const minutes = (key: string) => {
-        const value = String(fields.get(key));
-        if (!value) return undefined;
-        if (!/^(?:[01]\d|2[0-3]):[0-5]\d$|^24:00$/u.test(value)) return NaN;
-        const [hour, minute] = value.split(':').map(Number);
-        return hour * 60 + minute;
-      };
-      const start = minutes('start');
-      const end = minutes('end');
+      const start = parseClockMinutes(String(fields.get('start') ?? ''));
+      const end = parseClockMinutes(String(fields.get('end') ?? ''), true);
       if (weekly && (!day || start === undefined || end === undefined)) {
         setError('Lịch đi làm hằng tuần cần ngày bắt đầu và khung giờ.');
         return;
       }
-      if ((start !== undefined && (!Number.isFinite(start) || start > 1425)) ||
-          (end !== undefined && (!Number.isFinite(end) || end < 15)) ||
+      if ((start !== undefined && start > 1425) || (end !== undefined && end < 15) ||
           (start !== undefined && end !== undefined && end - start < 15)) {
         setError('Nhập giờ theo dạng HH:mm. Khung giờ cần dài ít nhất 15 phút.');
         return;
@@ -262,8 +258,8 @@ function TaskDraftEditor({ change, disabled, onApply, onSkip }: DraftEditorProps
       </label>}
       <label>{weekly ? 'Ngày bắt đầu' : 'Ngày dự kiến'}<input type="date" name="date" defaultValue={initialDate} /></label>
       {scheduled && <div className="assistant-slot-fields">
-        <label>Giờ bắt đầu<input name="start" maxLength={5} placeholder="HH:mm" defaultValue={slot?.start === undefined ? '' : timeLabel(slot.start)} /></label>
-        <label>Giờ kết thúc<input name="end" maxLength={5} placeholder="HH:mm" defaultValue={slot?.end === undefined ? '' : timeLabel(slot.end)} /></label>
+        <label>Giờ bắt đầu<ClockInput name="start" defaultValue={slot?.start === undefined ? '' : timeLabel(slot.start)} /></label>
+        <label>Giờ kết thúc<ClockInput name="end" endOfDay defaultValue={slot?.end === undefined ? '' : timeLabel(slot.end)} /></label>
       </div>}
       {scheduled && slot?.period && <p>Buổi {slot.period}</p>}
       {!scheduled && show('estimate') && <label>Thời lượng dự kiến<input name="estimate" maxLength={24} defaultValue={String(details.estimate ?? '')} /></label>}

@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import ClockInput from './ClockInput';
 import DurationField from './DurationField';
+import { parseClockMinutes } from './clock';
 import type { CalendarTime, ScheduleItem } from './api';
 import { parseTimeRange, timeLabel } from './studyPlanning';
 
@@ -30,7 +32,7 @@ export function CalendarDialog({ title, busy = false, wide = false, onClose, chi
   );
 }
 
-export function TaskSlotEditor({ title, initial, busy, done, editing, errorMessage, onClose, onSave, onReturn, onOpenTask }: {
+export function TaskSlotEditor({ title, initial, busy, done, editing, errorMessage, onClose, onSave, onReturn, onEditWork }: {
   title: string;
   initial: CalendarTime;
   busy: boolean;
@@ -40,13 +42,13 @@ export function TaskSlotEditor({ title, initial, busy, done, editing, errorMessa
   onClose: () => void;
   onSave: (target: CalendarTime) => Promise<boolean>;
   onReturn?: () => void;
-  onOpenTask: () => void;
+  onEditWork: () => void;
 }) {
   const [date, setDate] = useState(initial.date);
   const [start, setStart] = useState(timeLabel(initial.start));
   const [length, setLength] = useState<number | null>(initial.end - initial.start);
   const [error, setError] = useState('');
-  const firstMinute = parseTimeRange(start)?.[0];
+  const firstMinute = parseClockMinutes(start);
   const end = firstMinute === undefined || length === null ? 0 : firstMinute + length;
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -62,7 +64,7 @@ export function TaskSlotEditor({ title, initial, busy, done, editing, errorMessa
       <form onSubmit={submit} className="calendar-editor">
         <fieldset disabled={busy || done} className="calendar-editor-fields">
           <label className="planning-field">Ngày làm việc <input type="date" required value={date} onChange={(event) => setDate(event.target.value)} /></label>
-          <label className="planning-field">Giờ bắt đầu <input type="time" required value={start} onChange={(event) => setStart(event.target.value)} /></label>
+          <label className="planning-field">Giờ bắt đầu <ClockInput required value={start} onTimeChange={setStart} /></label>
           <DurationField label="Thời lượng phiên" minutes={length} onChange={setLength} min={15} max={1440} required />
           {end > 0 && end <= 1440 && <p>Kết thúc lúc {timeLabel(end)}</p>}
         </fieldset>
@@ -72,7 +74,7 @@ export function TaskSlotEditor({ title, initial, busy, done, editing, errorMessa
         <div className="planning-actions">
           {!done && <button className="primary-button" disabled={busy}>Lưu phiên</button>}
           {onReturn && <button type="button" className="soft-button" disabled={busy} onClick={onReturn}>Trả về hàng đợi</button>}
-          <button type="button" className="soft-button" disabled={busy} onClick={onOpenTask}>Mở công việc</button>
+          <button type="button" className="soft-button" disabled={busy} onClick={onEditWork}>Sửa công việc</button>
         </div>
       </form>
     </CalendarDialog>
@@ -91,7 +93,9 @@ export function PersonalEventEditor({ initial, date, busy, errorMessage, onClose
   onDelete: (id: string) => Promise<void>;
   checkConflict: (time: CalendarTime, ignoreId?: string) => string | undefined;
 }) {
-  const [draft, setDraft] = useState<PersonalDraft>(initial ?? { title: '', date, time: '', color: '#8a62ae' });
+  const [draft, setDraft] = useState<PersonalDraft>(initial
+    ? { ...initial, time: initial.time.replace(/24:00$/u, '00:00') }
+    : { title: '', date, time: '', color: '#8a62ae' });
   const [error, setError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const range = parseTimeRange(draft.time);
@@ -112,7 +116,8 @@ export function PersonalEventEditor({ initial, date, busy, errorMessage, onClose
         <fieldset disabled={busy} className="calendar-editor-fields">
           <label className="planning-field">Tên sự kiện <input autoFocus required maxLength={200} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label>
           <label className="planning-field">Ngày <input type="date" required value={draft.date} onChange={(event) => setDraft({ ...draft, date: event.target.value })} /></label>
-          <label className="planning-field">Khung giờ (HH:MM - HH:MM) <input required maxLength={32} placeholder="14:00 - 16:00" value={draft.time} onChange={(event) => {
+          <label className="planning-field">Khung giờ (HH:MM - HH:MM) <input required maxLength={32} placeholder="14:00 - 16:00"
+            title="00:00, 12:00 PM và 00:00 AM đều là nửa đêm" value={draft.time} onChange={(event) => {
             setDraft({ ...draft, time: event.target.value });
             setError('');
           }} /></label>

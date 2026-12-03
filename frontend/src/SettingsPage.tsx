@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Bell, KeyRound, Moon } from 'lucide-react';
+import { Bell, CalendarDays, KeyRound, Moon } from 'lucide-react';
 import { api, assistantProviders, type AiProvider } from './api';
 import './planning.css';
 
@@ -19,11 +19,12 @@ const selectedProvider = (settings: AiSettings) =>
   !settings.canSaveKey && settings.ollamaEnabled ? 'ollama' : settings.provider;
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'Không cập nhật được cài đặt AI.';
 
-export default function SettingsPage({ dark, reminders, onTheme, onReminders }: {
+export default function SettingsPage({ dark, reminders, onTheme, onReminders, onEditCalendarPreferences }: {
   dark: boolean;
   reminders: boolean;
   onTheme: (enabled: boolean) => void;
   onReminders: (enabled: boolean) => void;
+  onEditCalendarPreferences: () => void;
 }) {
   const [settings, setSettings] = useState<AiSettings>();
   const [provider, setProvider] = useState<AiProvider>('openai');
@@ -76,6 +77,12 @@ export default function SettingsPage({ dark, reminders, onTheme, onReminders }: 
 
   return <div className="planning-page lifeos-settings">
     <header className="planning-heading"><h1>Cài đặt</h1></header>
+    <section className="panel planning-panel" aria-labelledby="calendar-preferences-title">
+      <div className="planning-section-head">
+        <h2 id="calendar-preferences-title"><CalendarDays size={17} aria-hidden="true" /> Thói quen xếp lịch</h2>
+        <button className="soft-button" type="button" onClick={onEditCalendarPreferences}>Chỉnh thói quen</button>
+      </div>
+    </section>
     <section className="panel planning-panel" aria-labelledby="ai-settings-title">
       <div className="planning-section-head">
         <h2 id="ai-settings-title"><KeyRound size={17} aria-hidden="true" /> Trợ lý AI</h2>

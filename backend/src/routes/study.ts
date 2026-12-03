@@ -1,11 +1,14 @@
 ﻿import { Router } from 'express';
 import { z } from 'zod';
+import { formatClock, parseClockMinutes, parseTimeRange } from '../application/clock.js';
 import type { StudyResourceName } from '../application/models.js';
 import type { AppServices } from '../application/services/index.js';
 import { asyncHandler } from '../http/async-handler.js';
+import { clockTimeSchema, endOfDayClockSchema } from '../http/clock-schema.js';
 import { HttpError } from '../http/errors.js';
 import { ProjectResourcesRepository } from '../infrastructure/repositories/project-resources-repository.js';
 import { requireAuth } from '../middleware/require-auth.js';
+import { commuteMinutesSchema } from './calendar.js';
 import { createProjectResourcesRouter } from './project-resources.js';
 
 export const studySchemas = {
@@ -59,15 +62,21 @@ export const studySchemas = {
   }),
   schedule: z.object({
     title: z.string().trim().min(1).max(200),
-    time: z.string().max(32),
+    time: z.string().max(32).transform((value) => {
+      const single = parseClockMinutes(value);
+      if (single !== undefined) return formatClock(single);
+      const range = parseTimeRange(value);
+      return range ? range.map(formatClock).join('–') : value;
+    }),
     color: z.string().max(40).default(''),
     date: z.iso.date(),
   }),
   'course-sessions': z.object({
     courseId: z.string().max(36),
     weekday: z.number().int().min(1).max(7),
-    startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-    endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+    startTime: clockTimeSchema,
+    endTime: endOfDayClockSchema,
+    commuteMinutes: commuteMinutesSchema,
     periodStart: z.number().int().min(1).max(30).optional(),
     periodEnd: z.number().int().min(1).max(30).optional(),
     location: z.string().max(120).default(''),

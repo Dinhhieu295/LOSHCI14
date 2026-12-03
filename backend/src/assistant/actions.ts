@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ApplicationError } from '../application/errors.js';
 import type { StudyResourceName } from '../application/models.js';
 import type { AppServices } from '../application/services/index.js';
+import { calendarPlanningHours, calendarSleepTimes } from '../application/services/calendar-planner.js';
 import { HttpError } from '../http/errors.js';
 import type { TaskBlockInput, TaskCalendarRepository } from '../infrastructure/repositories/task-calendar-repository.js';
 import { calendarBlocksSchema, calendarTimeSchema } from '../routes/calendar.js';
@@ -75,20 +76,24 @@ const rowLabel = (row: Row) => String(row.title ?? row.name ?? row.fullName ?? r
 const clock = (minute: unknown) => typeof minute === 'number'
   ? `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}` : '';
 const minuteOf = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
-const defaultHours = Array.from({ length: 7 }, (_, day) => ({ weekday: day + 1, start: '07:00', end: '22:00' }));
 const courseResources = new Set(['assignments', 'exams', 'notes', 'course-sessions', 'study-logs']);
 const completionStatuses: Record<string, readonly string[]> = {
   tasks: ['done', 'todo'], 'project-tasks': ['done', 'todo'], assignments: ['Completed', 'Not Started'], courses: ['Completed', 'Active'],
 };
 
 export function createAssistantActions(services: AppServices, calendar: TaskCalendarRepository) {
-  const freeHours = async (userId: string) => (await services.planning.get(userId)).availability ?? defaultHours;
+  const calendarHours = async (userId: string) => {
+    const [settings, preferences] = await Promise.all([services.planning.get(userId), calendar.preferences(userId)]);
+    return { windows: settings.availability ?? calendarPlanningHours(preferences), sleep: preferences?.sleep };
+  };
+  const freeHours = async (userId: string) => (await calendarHours(userId)).windows;
   async function checkSchedule(userId: string, blocks: TaskBlockInput[], ignoredId?: string) {
-    const windows = await freeHours(userId);
+    const { windows, sleep } = await calendarHours(userId);
     for (const block of blocks) {
       const weekday = (new Date(`${block.date}T12:00:00Z`).getUTCDay() + 6) % 7 + 1;
       if (!windows.some((window) => window.weekday === weekday &&
-        block.start >= minuteOf(window.start) && block.end <= minuteOf(window.end))) {
+        block.start >= minuteOf(window.start) && block.end <= minuteOf(window.end)) ||
+        calendarSleepTimes(block.date, sleep).some(({ start, end }) => block.start < end && start < block.end)) {
         throw new HttpError(409, `Phiên ngày ${block.date} ngoài khung giờ rảnh. Hãy chọn giờ khác hoặc hỏi lại người dùng.`, 'ASSISTANT_OUTSIDE_AVAILABILITY');
       }
     }
@@ -157,8 +162,10 @@ export function createAssistantActions(services: AppServices, calendar: TaskCale
         return results;
       },
       writes: {
-        create: write(taskSchema, ({ userId, projectId }, data) => services.projects.createTask(userId, projectId!, data)),
-        update: patch(taskPatch, ({ userId, projectId, id }, data) => services.projects.updateTask(userId, projectId!, id!, data)),
+        create: write(taskSchema.omit({ isMilestone: true }), ({ userId, projectId }, data) =>
+          services.projects.createTask(userId, projectId!, { ...data, isMilestone: false })),
+        update: patch(taskPatch.omit({ isMilestone: true }), ({ userId, projectId, id }, data) =>
+          services.projects.updateTask(userId, projectId!, id!, data)),
         delete: remove(({ userId, projectId, id }) => services.projects.deleteTask(userId, projectId!, id!)),
       },
     },

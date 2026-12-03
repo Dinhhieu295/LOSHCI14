@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { AvailabilityWindow } from './api';
+import ClockInput from './ClockInput';
 import { dateLabel, timeLabel, weekdays, type FreeDay } from './studyPlanning';
 
 export default function CalendarAvailability({ days, windows, saving, onSave }: {
@@ -52,13 +53,15 @@ export default function CalendarAvailability({ days, windows, saving, onSave }: 
                     }} /> Có thể học
                   </label>
                   {window && <div className="planning-day-times">
-                    <label className="planning-field">Từ <input aria-label={`Bắt đầu ${label}`} type="time" required value={window.start} onChange={(event) => updateWindow(weekday, 'start', event.target.value)} /></label>
-                    <label className="planning-field">Đến <input aria-label={`Kết thúc ${label}`} type="time" required value={window.end} onChange={(event) => updateWindow(weekday, 'end', event.target.value)} /></label>
+                    <label className="planning-field">Từ <ClockInput aria-label={`Bắt đầu ${label}`} required value={window.start} onTimeChange={(value) => updateWindow(weekday, 'start', value)} /></label>
+                    <label className="planning-field">Đến <ClockInput aria-label={`Kết thúc ${label}`} required endOfDay value={window.end}
+                      onTimeChange={(value) => updateWindow(weekday, 'end', value)} /></label>
                   </div>}
                 </fieldset>
               );
             })}
           </div>
+          <p>Giờ kết thúc 00:00 được tính là hết ngày.</p>
           {error && <p className="form-error" role="alert">{error}</p>}
           <div className="planning-actions">
             <button type="submit" className="primary-button" disabled={saving}>{saving ? 'Đang lưu…' : 'Lưu khung giờ'}</button>

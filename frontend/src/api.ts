@@ -51,6 +51,7 @@ export interface ProjectTask {
   projectId: string | null;
   category: TaskCategory | null;
   fixedSlot: CalendarTime | null;
+  commuteMinutes?: number;
   plannedSlot?: PlannedTaskTime | null;
   title: string;
   priority: string;
@@ -67,7 +68,6 @@ export interface ProjectTask {
   durationDays: number;
   baselineStart: number;
   baselineDuration: number;
-  isMilestone: boolean;
   dependencies: string[];
   createdAt: string;
   updatedAt: string;
@@ -103,6 +103,7 @@ export interface CourseSession {
   weekday: number;
   startTime: string;
   endTime: string;
+  commuteMinutes?: number;
   location: string;
   room: string;
   color: string;
@@ -191,6 +192,55 @@ export interface CalendarTime {
   date: string;
   start: number;
   end: number;
+}
+
+export type CalendarPeriod = 'morning' | 'afternoon' | 'evening';
+
+export type SleepTime = string
+  | { mode: 'fixed' | 'irregular'; time: string }
+  | { mode: 'range'; start: string; end: string };
+
+export interface SleepHours {
+  bedtime: SleepTime;
+  wakeTime: SleepTime;
+}
+
+export interface CalendarSleepSchedule {
+  weekday: SleepHours;
+  weekend?: SleepHours;
+  afterWakeMinutes?: number;
+  beforeSleepMinutes?: number;
+}
+
+export interface FocusWindow {
+  start: string;
+  end: string;
+}
+
+export interface CalendarFocusHours {
+  preferred: FocusWindow;
+  fallback?: FocusWindow;
+}
+
+export interface CalendarPreferences {
+  periodOrder: CalendarPeriod[];
+  dailyMinutes: number;
+  sessionMinutes: number;
+  adaptive: boolean;
+  sleep?: CalendarSleepSchedule | null;
+  breakMinutes?: number;
+  focusHours?: CalendarFocusHours | null;
+}
+
+export interface CalendarPreferenceSettings extends CalendarPreferences {
+  defaultAvailability: AvailabilityWindow[];
+}
+
+export interface CalendarSuggestion {
+  blocks: CalendarTaskInput[];
+  blockedByDependencies: { taskId: string; dependencyIds: string[] }[];
+  dailyMinutes: number;
+  personalization: (Omit<CalendarPreferences, 'adaptive' | 'sleep'> & { adapted: boolean }) | null;
 }
 
 export interface CalendarTaskInput extends CalendarTime {

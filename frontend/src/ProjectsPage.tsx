@@ -144,10 +144,6 @@ export default function ProjectsPage({
     safeEnum(initialStored.projectSort || localStorage.getItem('lifeos:project-sort'), VALID_PROJECT_SORTS, 'pinned'),
   );
 
-  // Task filter & sort (persisted per account in localStorage)
-  const [taskTypeFilter, setTaskTypeFilter] = useState<string>(() =>
-    safeEnum(initialStored.taskTypeFilter ?? initialStored.taskStatusFilter, ['all', 'milestone'], 'all'),
-  );
   const [taskSort, setTaskSort] = useState<string>(() =>
     safeEnum(initialStored.taskSort || localStorage.getItem('lifeos:task-sort'), VALID_TASK_SORTS, 'created'),
   );
@@ -169,7 +165,6 @@ export default function ProjectsPage({
         JSON.stringify({
           projectStatusFilter,
           projectSort,
-          taskTypeFilter,
           taskSort,
         }),
       );
@@ -182,7 +177,6 @@ export default function ProjectsPage({
     filterStorageKey,
     projectStatusFilter,
     projectSort,
-    taskTypeFilter,
     taskSort,
   ]);
 
@@ -248,7 +242,6 @@ export default function ProjectsPage({
           onSelectProject?.(selectedProjectId, null);
           return;
         }
-        setTaskTypeFilter('all');
         setHighlightedTaskId(selectedTaskId);
         const timer = window.setTimeout(() => {
           document.getElementById(`task-${selectedTaskId}`)?.scrollIntoView({
@@ -269,7 +262,6 @@ export default function ProjectsPage({
     if (!openTarget || !openTarget.projectId) return;
     const targetProjectId = openTarget.projectId;
     setProjectStatusFilter('all');
-    setTaskTypeFilter('all');
     if (openTarget.taskId) setHighlightedTaskId(openTarget.taskId);
     const targetTasks = tasksByProject[targetProjectId] ?? [];
     if (openTarget.taskId && !targetTasks.some((task) => task.id === openTarget.taskId)) return;
@@ -544,18 +536,16 @@ export default function ProjectsPage({
       });
   }, [projects, projectStatusFilter, projectSort]);
 
-  const filterAndSortTasks = (tasks: ProjectTask[]) => {
-    return [...tasks]
-      .filter((task) => taskTypeFilter !== 'milestone' || task.isMilestone || task.durationDays === 0)
-      .sort((a, b) => {
-        if (taskSort === 'dueDate') {
-          return (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31');
-        }
-        if (taskSort === 'timeline') {
-          return (a.startDay ?? 0) - (b.startDay ?? 0);
-        }
-        return (a.createdAt || '').localeCompare(b.createdAt || '');
-      });
+  const sortTasks = (tasks: ProjectTask[]) => {
+    return [...tasks].sort((a, b) => {
+      if (taskSort === 'dueDate') {
+        return (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31');
+      }
+      if (taskSort === 'timeline') {
+        return (a.startDay ?? 0) - (b.startDay ?? 0);
+      }
+      return (a.createdAt || '').localeCompare(b.createdAt || '');
+    });
   };
 
   const editProjectForm = editingProjectId ? (
@@ -658,8 +648,8 @@ export default function ProjectsPage({
   if (selectedProjectId && !activeProject) return <p role="status">{loading ? 'Đang tải dự án…' : 'Không tìm thấy dự án.'}</p>;
   if (activeProject) {
     const tasks = tasksByProject[activeProject.id] ?? [];
-    return <ProjectDetail key={activeProject.id} project={activeProject} tasks={tasks} visibleTasks={filterAndSortTasks(tasks)}
-      filter={{ type: taskTypeFilter, sort: taskSort, setType: setTaskTypeFilter, setSort: setTaskSort }}
+    return <ProjectDetail key={activeProject.id} project={activeProject} tasks={tasks} visibleTasks={sortTasks(tasks)}
+      filter={{ sort: taskSort, setSort: setTaskSort }}
       highlightedTaskId={highlightedTaskId} selectedTaskId={selectedTaskId} searchOpen={Boolean(openTarget?.projectId)}
       itemBusyId={itemBusyId} loading={loading && !tasksByProject[activeProject.id]} editForm={editProjectForm}
       backHref={view === 'deadlines' ? '/projects?view=deadlines' : '/projects'}

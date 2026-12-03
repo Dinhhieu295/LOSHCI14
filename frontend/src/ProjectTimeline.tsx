@@ -1,4 +1,3 @@
-import { Diamond } from 'lucide-react';
 import type { ProjectTask } from './api';
 
 export default function ProjectTimeline({ tasks }: { tasks: ProjectTask[] }) {
@@ -10,7 +9,7 @@ export default function ProjectTimeline({ tasks }: { tasks: ProjectTask[] }) {
     <div className="project-timeline-box">
       <div className="timeline-header">
         <strong>Timeline dự án (Gantt & Baseline)</strong>
-        <span>Thang {maxTimelineDay} ngày · Thanh xanh: Kế hoạch · Thanh xám: Baseline · ◆: Cột mốc 0 ngày</span>
+        <span>Thang {maxTimelineDay} ngày · Kế hoạch màu xanh · Baseline màu xám</span>
       </div>
       <div className="timeline-scroll-wrap">
         <div className="timeline-rows">
@@ -32,45 +31,29 @@ export default function ProjectTimeline({ tasks }: { tasks: ProjectTask[] }) {
                 ? 0
                 : Math.min(100 - baseLeftPct, Math.max(3, (baseDur / maxTimelineDay) * 100));
 
-            const isZeroDuration = dur === 0;
             return (
               <div className="timeline-row" key={`tl-${t.id}`}>
                 <div className="timeline-row-label">
-                  {(t.isMilestone || isZeroDuration) && <Diamond size={11} className="milestone-icon" />}
                   <span title={t.title}>{t.title}</span>
                 </div>
                 <div className="timeline-track-wrap">
-                  {baseDur === 0 ? (
-                    <div
-                      className="timeline-milestone-baseline"
-                      style={{ left: `${baseLeftPct}%` }}
-                      title={`Baseline cột mốc: Ngày ${baseStart} (0 ngày)`}
-                    />
-                  ) : (
+                  {baseDur > 0 && (
                     <div
                       className="timeline-bar-baseline"
                       style={{ left: `${baseLeftPct}%`, width: `${baseWidthPct}%` }}
                       title={`Baseline: Ngày ${baseStart} → Ngày ${baseStart + baseDur} (${baseDur} ngày)`}
                     />
                   )}
-                  {isZeroDuration ? (
+                  {dur > 0 && (
                     <div
-                      className={`timeline-milestone-zero ${t.isDone || t.status === 'done' ? 'done' : ''}`}
-                      style={{ left: `${leftPct}%` }}
-                      title={`Cột mốc 0 ngày: Ngày ${startDay} (0 ngày)`}
-                    >
-                      ◆
-                    </div>
-                  ) : (
-                    <div
-                      className={`timeline-bar-actual ${t.isDone || t.status === 'done' ? 'done' : ''} ${t.isMilestone ? 'milestone' : ''}`}
+                      className={`timeline-bar-actual ${t.isDone || t.status === 'done' ? 'done' : ''}`}
                       style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
                       title={`Ngày ${startDay} → Ngày ${startDay + dur} (${dur} ngày)`}
                     />
                   )}
                 </div>
                 <small className="timeline-days-meta">
-                  N{startDay} ({dur}d{t.isMilestone || isZeroDuration ? ' ◆' : ''})
+                  N{startDay} ({dur}d)
                 </small>
               </div>
             );

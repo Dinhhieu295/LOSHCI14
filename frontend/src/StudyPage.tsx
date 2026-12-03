@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import ClockInput from './ClockInput';
 import {
   ArrowLeft,
   ArrowRight,
@@ -37,11 +38,10 @@ import {
 } from './api';
 import type { SearchTarget } from './GlobalSearch';
 import { CalendarDialog } from './CalendarEditors';
-import DurationField from './DurationField';
+import AssignmentEditor, { assignmentReminderKey } from './AssignmentEditor';
 import { CourseAssessment } from './CourseAssessment';
 import { ProjectDocuments } from './ProjectResources';
 import { compareAssignmentDeadlines, courseLetterGrade } from './studyPlanning';
-import { durationMinutes } from './taskCalendar';
 
 export type StudyTab = 'courses' | 'assignments' | 'exams' | 'notes' | 'time' | 'recommendations' | 'documents' | 'course-schedule';
 
@@ -93,14 +93,7 @@ type SessionDraft = {
   endTime: string;
   location: string;
   room: string;
-};
-
-type AssignmentDraft = {
-  title: string;
-  deadline: string;
-  estimate: number | null;
-  dependencies: string[];
-  courseId: string;
+  commuteMinutes: string;
 };
 
 type ExamDraft = {
@@ -141,15 +134,8 @@ const blankSession: SessionDraft = {
   endTime: '09:30',
   location: '',
   room: '',
+  commuteMinutes: '0',
 };
-
-const emptyAssignment = (): AssignmentDraft => ({
-  title: '',
-  deadline: '',
-  estimate: null,
-  dependencies: [],
-  courseId: '',
-});
 
 const emptyExam = (): ExamDraft => ({
   title: '',
@@ -204,7 +190,6 @@ const formatDeadline = (value: string) => {
   return new Intl.DateTimeFormat('vi-VN', { day: 'numeric', month: 'short' }).format(new Date(year, month - 1, day));
 };
 
-const assignmentReminderKey = (item: Assignment) => `lifeos:assignment-reminder:${item.id}:${item.deadline}`;
 
 const weekStartFor = (date: Date) => {
   const day = (date.getDay() + 6) % 7;
@@ -292,10 +277,7 @@ export default function StudyPage({
   const [semesterFilter, setSemesterFilter] = useState<string>(() => initialStored.semesterFilter || 'all');
 
   // Assignments state
-  const [showAssignmentForm, setShowAssignmentForm] = useState(false);
-  const [editingAssignment, setEditingAssignment] = useState<string | null>(null);
-  const [assignmentDraft, setAssignmentDraft] = useState<AssignmentDraft>(emptyAssignment);
-  const [assignmentFormError, setAssignmentFormError] = useState('');
+  const [assignmentEditor, setAssignmentEditor] = useState<{ assignment?: Assignment } | null>(null);
   const [assignmentDeadlineFilter, setAssignmentDeadlineFilter] = useState<string>(() =>
     safeEnum(initialStored.assignmentDeadlineFilter ?? initialStored.assignmentStatusFilter, VALID_ASSIGNMENT_DEADLINES, 'all'),
   );
@@ -364,7 +346,7 @@ export default function StudyPage({
 
   useEffect(() => {
     setShowCourseForm(false);
-    setShowAssignmentForm(false);
+    setAssignmentEditor(null);
     setShowExamForm(false);
     setShowNoteForm(false);
     setSessionCourse(null);
@@ -733,67 +715,7 @@ export default function StudyPage({
     setShowCourseForm(true);
   };
 
-  // --- Assignment CRUD ---
-  const executeSaveAssignment = async () => {
-    if (busy) return;
-    setAssignmentFormError('');
-    if (!assignmentDraft.title.trim()) {
-      setAssignmentFormError('Tên bài tập không được để trống.');
-      return;
-    }
-    const isEdit = Boolean(editingAssignment);
-    const targetId = editingAssignment;
-    const payload = {
-      title: assignmentDraft.title.trim(),
-      deadline: assignmentDraft.deadline || null,
-      estimatedTime: assignmentDraft.estimate ? `${assignmentDraft.estimate}m` : '0h',
-      courseId: workspaceId || assignmentDraft.courseId || null,
-      ...(workspaceId ? { dependencies: assignmentDraft.dependencies } : {}),
-    };
-    setBusy(true);
-    try {
-      const path = isEdit ? `/study/assignments/${targetId}` : '/study/assignments';
-      await api(path, { method: isEdit ? 'PATCH' : 'POST', body: JSON.stringify(payload) });
-      if (isEdit) {
-        const previous = assignments.find((item) => item.id === targetId);
-        if (previous) localStorage.removeItem(assignmentReminderKey(previous));
-      }
-      setShowAssignmentForm(false);
-      setEditingAssignment(null);
-      setAssignmentDraft(emptyAssignment());
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Không lưu được bài tập.';
-      setAssignmentFormError(msg);
-      onNotice({
-        message: msg,
-        type: 'error',
-        retry: () => void executeSaveAssignment(),
-        retryLabel: 'Thử lưu lại',
-      });
-      setBusy(false);
-      return;
-    }
-    setBusy(false);
-    await safeRefreshAfterMutation(isEdit ? 'Đã cập nhật bài tập.' : 'Đã thêm bài tập.');
-  };
-
-  const saveAssignment = async (event: FormEvent) => {
-    event.preventDefault();
-    await executeSaveAssignment();
-  };
-
-  const startEditAssignment = (item: Assignment) => {
-    setAssignmentFormError('');
-    setAssignmentDraft({
-      title: item.title,
-      deadline: item.deadline?.slice(0, 10) ?? '',
-      estimate: durationMinutes(item.estimatedTime ?? '') || null,
-      dependencies: item.dependencies ?? [],
-      courseId: item.courseId ?? '',
-    });
-    setEditingAssignment(item.id);
-    setShowAssignmentForm(true);
-  };
+  const startEditAssignment = (item: Assignment) => setAssignmentEditor({ assignment: item });
 
   const toggleAssignment = async (item: Assignment) => {
     if (itemBusyId === item.id) return;
@@ -1083,6 +1005,7 @@ export default function StudyPage({
       weekday: Number(sessionDraft.weekday),
       startTime: sessionDraft.startTime,
       endTime: sessionDraft.endTime,
+      commuteMinutes: Number(sessionDraft.commuteMinutes),
       location: sessionDraft.location.trim(),
       room: sessionDraft.room.trim(),
       color: '',
@@ -1132,6 +1055,7 @@ export default function StudyPage({
       weekday: String(session.weekday),
       startTime: session.startTime,
       endTime: session.endTime,
+      commuteMinutes: String(session.commuteMinutes ?? 0),
       location: session.location,
       room: session.room,
     });
@@ -1226,19 +1150,18 @@ export default function StudyPage({
         </label>
         <label>
           Bắt đầu
-          <input
-            type="time"
+          <ClockInput
             value={sessionDraft.startTime}
-            onChange={(event) => setSessionDraft({ ...sessionDraft, startTime: event.target.value })}
+            onTimeChange={(startTime) => setSessionDraft({ ...sessionDraft, startTime })}
             required
           />
         </label>
         <label>
           Kết thúc
-          <input
-            type="time"
+          <ClockInput
+            endOfDay
             value={sessionDraft.endTime}
-            onChange={(event) => setSessionDraft({ ...sessionDraft, endTime: event.target.value })}
+            onTimeChange={(endTime) => setSessionDraft({ ...sessionDraft, endTime })}
             required
           />
         </label>
@@ -1259,6 +1182,11 @@ export default function StudyPage({
             placeholder="Ví dụ: A203"
             maxLength={80}
           />
+        </label>
+        <label>
+          Di chuyển mỗi chiều (phút)
+          <input type="number" min={0} max={120} step={1} inputMode="numeric" value={sessionDraft.commuteMinutes}
+            onChange={(event) => setSessionDraft({ ...sessionDraft, commuteMinutes: event.target.value })} />
         </label>
         {sessionFormError && (
           <div className="form-error session-form-actions" role="alert">
@@ -1301,7 +1229,8 @@ export default function StudyPage({
               <div className="course-session-row" key={session.id}>
                 <div className="session-time">
                   <strong>{weekdayNames[session.weekday - 1]}</strong>
-                  <span>{session.startTime}–{session.endTime}</span>
+                  <span>{session.startTime}–{session.endTime === '24:00' ? '00:00' : session.endTime}</span>
+                  {!!session.commuteMinutes && <span>Di chuyển {session.commuteMinutes} phút mỗi chiều</span>}
                 </div>
                 <span className="session-location">
                   <MapPin size={13} />
@@ -1371,12 +1300,7 @@ export default function StudyPage({
     { id: 'recommendations', label: 'Gợi ý học', icon: Lightbulb, count: undefined },
   ] as const;
 
-  const startNewAssignment = () => {
-    setEditingAssignment(null);
-    setAssignmentFormError('');
-    setAssignmentDraft({ ...emptyAssignment(), courseId: workspaceId ?? '' });
-    setShowAssignmentForm(true);
-  };
+  const startNewAssignment = () => setAssignmentEditor({});
   const assignmentNames = new Map(assignments.map((assignment) => [assignment.id, assignment.title]));
   const completedAssignments = assignments.filter((assignment) => assignment.status === 'Completed').length;
   const courseLogMinutes = courseWorkspace ? logs
@@ -1644,86 +1568,13 @@ export default function StudyPage({
         </div>
       )}
 
-      {/* Assignment Form */}
-      {showAssignmentsSection && showAssignmentForm && (
-        <CalendarDialog title={editingAssignment ? 'Chỉnh sửa bài tập' : 'Thêm bài tập'} busy={busy} wide onClose={() => {
-          setShowAssignmentForm(false);
-          setEditingAssignment(null);
-          setAssignmentFormError('');
-        }}>
-          <form className="study-editor course-modal-editor" onSubmit={(event) => void saveAssignment(event)}>
-            <div className="study-form-grid assignment-form-grid">
-              <label>
-                Tên bài tập
-                <input
-                  autoFocus
-                  value={assignmentDraft.title}
-                  onChange={(event) => setAssignmentDraft({ ...assignmentDraft, title: event.target.value })}
-                  required
-                  maxLength={200}
-                  placeholder="Ví dụ: Nộp báo cáo cuối kỳ"
-                />
-              </label>
-              <label>
-                Ngày nộp (tùy chọn)
-                <input
-                  type="date"
-                  value={assignmentDraft.deadline}
-                  onChange={(event) => setAssignmentDraft({ ...assignmentDraft, deadline: event.target.value })}
-                />
-              </label>
-              <DurationField label="Thời lượng dự kiến" minutes={assignmentDraft.estimate}
-                onChange={(estimate) => setAssignmentDraft((draft) => ({ ...draft, estimate }))} />
-              {!workspaceId && <label>
-                Môn học
-                <select
-                  value={assignmentDraft.courseId}
-                  onChange={(event) => setAssignmentDraft({ ...assignmentDraft, courseId: event.target.value })}
-                >
-                  <option value="">Chưa gắn môn học</option>
-                  {courseOptions.map((course) => (
-                    <option key={course.id} value={course.id}>
-                      {course.name}
-                    </option>
-                  ))}
-                </select>
-              </label>}
-            </div>
-            {workspaceId && <details className="project-task-options" open={assignmentDraft.dependencies.length > 0 || undefined}>
-              <summary>Phụ thuộc bài tập cùng môn{assignmentDraft.dependencies.length ? ` (${assignmentDraft.dependencies.length})` : ''}</summary>
-              {assignments.some((item) => item.id !== editingAssignment) ? <div className="project-dependencies">
-                {assignments.filter((item) => item.id !== editingAssignment).map((item) => <label key={item.id}>
-                  <input type="checkbox" checked={assignmentDraft.dependencies.includes(item.id)} disabled={busy} onChange={(event) => {
-                    const checked = event.target.checked;
-                    setAssignmentDraft((current) => ({ ...current, dependencies: checked ? [...current.dependencies, item.id]
-                      : current.dependencies.filter((id) => id !== item.id) }));
-                  }} /> {item.title}
-                </label>)}
-              </div> : <p>Chưa có bài tập khác trong môn này.</p>}
-            </details>}
-            {assignmentFormError && (
-              <div className="form-error" role="alert">
-                {assignmentFormError}
-              </div>
-            )}
-            <div className="study-editor-actions">
-              <button className="primary-button" disabled={busy}>
-                {busy ? 'Đang lưu…' : editingAssignment ? 'Lưu thay đổi' : 'Thêm bài tập'}
-              </button>
-              <button
-                className="soft-button"
-                type="button"
-                onClick={() => {
-                  setShowAssignmentForm(false);
-                  setEditingAssignment(null);
-                  setAssignmentFormError('');
-                }}
-              >
-                Hủy
-              </button>
-            </div>
-          </form>
-        </CalendarDialog>
+      {showAssignmentsSection && assignmentEditor && (
+        <AssignmentEditor key={assignmentEditor.assignment?.id ?? 'new'} assignment={assignmentEditor.assignment}
+          courseId={workspaceId} courses={courseOptions} assignments={allAssignments} onNotice={onNotice}
+          onClose={() => setAssignmentEditor(null)} onSaved={() => {
+            setAssignmentEditor(null);
+            void safeRefreshAfterMutation(assignmentEditor.assignment ? 'Đã cập nhật bài tập.' : 'Đã thêm bài tập.');
+          }} />
       )}
 
       {/* Course Form */}

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { AppServices } from '../application/services/index.js';
 import { asyncHandler } from '../http/async-handler.js';
 import { requireAuth } from '../middleware/require-auth.js';
-import { calendarTimeFields, calendarTimeSchema } from './calendar.js';
+import { calendarTimeFields, calendarTimeSchema, commuteMinutesSchema } from './calendar.js';
 import { pickPresentKeys, taskSchema } from './projects.js';
 
 export const plannedTaskTimeFields = calendarTimeFields.partial().extend({
@@ -18,13 +18,14 @@ export const personalTaskSchema = taskSchema.pick({ title: true, priority: true,
   priority: z.enum(['Low', 'Medium', 'High']).default('Medium'),
   category: z.enum(['employment', 'personal']).default('personal'),
   fixedSlot: calendarTimeSchema.nullable().optional(),
+  commuteMinutes: commuteMinutesSchema,
   plannedSlot: plannedTaskTimeSchema.nullable().optional(),
 });
 export const personalTaskPatch = personalTaskSchema.partial();
 
 export function parsePersonalTask(body: unknown) {
-  const { category, fixedSlot, plannedSlot, ...input } = personalTaskSchema.parse(body);
-  return { ...taskSchema.parse(input), category, fixedSlot, plannedSlot };
+  const { category, fixedSlot, plannedSlot, commuteMinutes, ...input } = personalTaskSchema.parse(body);
+  return { ...taskSchema.parse(input), category, fixedSlot, plannedSlot, commuteMinutes };
 }
 
 export function createTasksRouter(services: AppServices) {

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ArrowLeft, CalendarDays, CheckCircle2, Circle, ClipboardList, Diamond, FileText, Filter, GitBranch, Layers, Paperclip, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, CalendarDays, CheckCircle2, Circle, ClipboardList, FileText, Filter, GitBranch, Layers, Paperclip, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { Project, ProjectTask } from './api';
 import { CalendarDialog } from './CalendarEditors';
 import { ProjectDocuments } from './ProjectResources';
@@ -8,9 +8,7 @@ import ProjectTimeline from './ProjectTimeline';
 import { dateLabel, localDate } from './studyPlanning';
 
 type FilterState = {
-  type: string;
   sort: string;
-  setType: (type: string) => void;
   setSort: (sort: string) => void;
 };
 
@@ -91,11 +89,8 @@ export default function ProjectDetail({ project, tasks, visibleTasks, filter, hi
         <button type="button" className="primary-button" onClick={() => setTaskEditor('new')} disabled={loading}><Plus size={16} /> Thêm task</button>
       </div>
       {tasks.length > 0 && <details className="project-task-options project-task-filters">
-        <summary><Filter size={15} /> Bộ lọc và sắp xếp{filter.type !== 'all' && ' · Đang lọc'}</summary>
+        <summary><Filter size={15} /> Sắp xếp</summary>
         <div className="task-filter-bar">
-          <select aria-label="Loại task" value={filter.type} onChange={(event) => filter.setType(event.target.value)}>
-            <option value="all">Tất cả task</option><option value="milestone">Cột mốc</option>
-          </select>
           <select aria-label="Sắp xếp task" value={filter.sort} onChange={(event) => filter.setSort(event.target.value)}>
             <option value="created">Thứ tự tạo</option><option value="dueDate">Hạn nộp gần nhất</option>
             <option value="timeline">Thứ tự Timeline</option>
@@ -114,7 +109,6 @@ export default function ProjectDetail({ project, tasks, visibleTasks, filter, hi
             <div className="task-copy">
               <div className="task-title-line">
                 <strong>{task.title}</strong>
-                {(task.isMilestone || task.durationDays === 0) && <span className="task-milestone-badge"><Diamond size={11} /> Cột mốc</span>}
               </div>
               <div className="project-task-meta">
                 {task.dueDate && <span className={!done && task.dueDate < today ? 'overdue-text' : ''}>{dateLabel(task.dueDate)}</span>}
@@ -130,7 +124,7 @@ export default function ProjectDetail({ project, tasks, visibleTasks, filter, hi
             </div>
           </li>;
         })}
-      </ul> : <p className="project-section-empty">{tasks.length ? 'Không có task khớp bộ lọc.' : 'Dự án này chưa có task.'}</p>}
+      </ul> : <p className="project-section-empty">Dự án này chưa có task.</p>}
       {tasks.length > 0 && <button type="button" className="soft-button project-timeline-toggle" onClick={() => setShowTimeline((value) => !value)}>
         <Layers size={14} /> {showTimeline ? 'Ẩn Timeline' : 'Xem Timeline'}
       </button>}

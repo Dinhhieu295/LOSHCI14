@@ -1,7 +1,9 @@
 import { useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
 import { Briefcase, CheckCircle2, Circle, ClipboardList, FolderKanban, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react';
 import { api, type NoticeHandler, type Project, type ProjectTask, type TaskCategory } from './api';
+import ClockInput from './ClockInput';
 import DurationField from './DurationField';
+import { parseClockMinutes } from './clock';
 import ProjectWorkProgress from './ProjectWorkProgress';
 import { dateLabel, localDate, timeLabel, weekdays } from './studyPlanning';
 import { dateOf, durationMinutes, undone, weekdayOf, workCategoryLabels } from './taskCalendar';
@@ -9,7 +11,7 @@ import './planning.css';
 
 export type WorkView = TaskCategory | 'projects';
 
-type TaskInput = Pick<ProjectTask, 'title' | 'dueDate' | 'estimate' | 'fixedSlot' | 'plannedSlot'> & { category: TaskCategory };
+type TaskInput = Pick<ProjectTask, 'title' | 'dueDate' | 'estimate' | 'fixedSlot' | 'plannedSlot' | 'commuteMinutes'> & { category: TaskCategory };
 
 type Props = {
   view: WorkView;
@@ -149,7 +151,8 @@ export default function WorkPage({ view, activeTaskId, personalTasks, setPersona
                       <strong>{task.title}</strong>
                       {task.fixedSlot ? (
                         <p>{weekly ? `Hằng tuần · ${weekdays[weekdayOf(dateOf(task.fixedSlot.date)) - 1]}` : `Một lần · ${dateLabel(task.fixedSlot.date)}`}
-                          {` · ${timeLabel(task.fixedSlot.start)}–${timeLabel(task.fixedSlot.end)}`}</p>
+                          {` · ${timeLabel(task.fixedSlot.start)}–${timeLabel(task.fixedSlot.end)}`}
+                          {weekly && !!task.commuteMinutes && ` · Di chuyển ${task.commuteMinutes} phút mỗi chiều`}</p>
                       ) : weekly ? <p>Chưa đặt lịch hằng tuần</p> : <p>{[
                         task.dueDate ? `Dự kiến ${dateLabel(task.dueDate)}` : 'Chưa đặt ngày',
                         task.plannedSlot?.period && `buổi ${task.plannedSlot.period}`,
@@ -193,18 +196,18 @@ function PersonalTaskForm({ task, initialCategory, busy, onSave, onClose }: {
   const [kind, setKind] = useState<'flexible' | 'fixed'>(existingSlot ? 'fixed' : 'flexible');
   const [date, setDate] = useState(existingSlot?.date ?? task?.dueDate ?? '');
   const [start, setStart] = useState(existingSlot?.start === undefined ? '' : timeLabel(existingSlot.start));
-  const [end, setEnd] = useState(existingSlot?.end === undefined ? '' : timeLabel(existingSlot.end % 1440));
+  const [end, setEnd] = useState(existingSlot?.end === undefined ? '' : timeLabel(existingSlot.end));
+  const [commuteMinutes, setCommuteMinutes] = useState(String(task?.commuteMinutes ?? 0));
   const [length, setLength] = useState<number | null>(durationMinutes(task?.estimate ?? '') || null);
   const [timeError, setTimeError] = useState('');
   const weekly = category === 'employment';
   const withTime = weekly || kind === 'fixed';
   const weekday = date ? weekdays[weekdayOf(dateOf(date)) - 1]?.toLowerCase() : undefined;
-  const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!title.trim()) return;
-    const startMinute = start ? minutes(start) : undefined;
-    const endMinute = end ? minutes(end) || 1440 : undefined;
+    const startMinute = parseClockMinutes(start);
+    const endMinute = parseClockMinutes(end, true);
     const fixedSlot = withTime && date && startMinute !== undefined && endMinute !== undefined
       ? { date, start: startMinute, end: endMinute } : null;
     if (weekly && !fixedSlot) {
@@ -223,7 +226,7 @@ function PersonalTaskForm({ task, initialCategory, busy, onSave, onClose }: {
     setTimeError('');
     void onSave({ title: title.trim(), category, dueDate: fixedSlot || plannedSlot?.date ? null : date || null,
       estimate: fixedSlot ? `${fixedSlot.end - fixedSlot.start}m` : length ? `${length}m` : '0h',
-      fixedSlot, plannedSlot });
+      fixedSlot, plannedSlot, ...(weekly ? { commuteMinutes: Number(commuteMinutes) } : {}) });
   };
   return (
     <form className="panel planning-panel" onSubmit={submit}>
@@ -253,9 +256,13 @@ function PersonalTaskForm({ task, initialCategory, busy, onSave, onClose }: {
           <input type="date" required={weekly} value={date} onChange={(event) => setDate(event.target.value)} />
         </label>
         {withTime && <>
-          <label className="planning-field">Giờ bắt đầu<input type="time" required={weekly} value={start} onChange={(event) => setStart(event.target.value)} /></label>
-          <label className="planning-field">Giờ kết thúc<input type="time" required={weekly} value={end} onChange={(event) => setEnd(event.target.value)} /></label>
+          <label className="planning-field">Giờ bắt đầu<ClockInput required={weekly} value={start} onTimeChange={setStart} /></label>
+          <label className="planning-field">Giờ kết thúc<ClockInput endOfDay required={weekly} value={end} onTimeChange={setEnd} /></label>
         </>}
+        {weekly && <label className="planning-field">Di chuyển mỗi chiều (phút)
+          <input type="number" min={0} max={120} step={1} inputMode="numeric" value={commuteMinutes}
+            onChange={(event) => setCommuteMinutes(event.target.value)} />
+        </label>}
       </div>
       <p>{weekly ? (weekday ? `Lặp vào ${weekday} hằng tuần kể từ ngày bắt đầu.` : 'Lặp hằng tuần kể từ ngày bắt đầu.')
         : withTime && date && start && end ? 'Việc sẽ hiện một lần trên Lịch trình vào ngày giờ đã chọn.'

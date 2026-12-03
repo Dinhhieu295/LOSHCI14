@@ -81,7 +81,7 @@ const optionalFields: Record<string, RegExp> = {
   category: /ca làm|lịch đi làm|việc làm hằng tuần/iu, fixedSlot: /\d+[:h]\d*|\d+\s*giờ/iu,
   subtasksDone: /việc con|task con/iu, subtasksTotal: /việc con|task con/iu, actual: /thực tế/iu,
   startDay: /ngày bắt đầu/iu, durationDays: /kéo dài|số ngày/iu, baselineStart: /mốc ban đầu/iu,
-  baselineDuration: /mốc ban đầu/iu, isMilestone: /cột mốc/iu, weight: /tỷ trọng|trọng số|%/iu,
+  baselineDuration: /mốc ban đầu/iu, weight: /tỷ trọng|trọng số|%/iu,
   prepProgress: /tiến độ|chuẩn bị/iu, content: /nội dung|rằng|:\s/iu, tags: /thẻ|nhãn|#/iu,
   location: /tại|địa điểm/iu, room: /phòng/iu, color: /màu/iu, note: /ghi chú/iu,
 };
@@ -98,7 +98,7 @@ async function extractFields(options: StructuredOptions, properties: Record<stri
     required: ['data', 'workspace'], additionalProperties: false };
   const output = await sendModel(connection, [{ role: 'user', content: text }], `${instructions}
 Thời gian địa phương hiện tại: ${now}. Chỉ ghi dữ liệu được người dùng cung cấp. Giữ nguyên tên và nội dung. Không tự tạo ID.
-Chuyển ngày sang YYYY-MM-DD, giờ sang HH:mm. Chỉ suy ra ngày từ cách nói rõ như "ngày mai", không tự điền ngày.
+Chuyển ngày sang YYYY-MM-DD, giờ sang HH:mm. Trong LifeOS, 12:00 PM và 00:00 AM là 00:00 (nửa đêm), còn 12:00 là giữa trưa. Chỉ suy ra ngày từ cách nói rõ như "ngày mai", không tự điền ngày.
 data chứa các trường thuộc schema đã cho.`, [], signal, { name: 'item_fields', schema });
   try { return resultSchema.parse(JSON.parse(modelText(output))); }
   catch { return undefined; }
