@@ -29,6 +29,8 @@ export const errorHandler: ErrorRequestHandler = (error, _request, response, _ne
     const status = error.code === 'INVALID_CREDENTIALS' || error.code === 'UNAUTHENTICATED' || error.code === 'SESSION_EXPIRED' ? 401
       : error.code === 'USER_NOT_FOUND' || error.code.endsWith('_NOT_FOUND') ? 404
       : error.code === 'ALREADY_EXISTS' || error.code === 'CALENDAR_CONFLICT' ? 409
+      : error.code === 'TELEGRAM_NOT_CONFIGURED' ? 503
+      : error.code === 'TELEGRAM_API_ERROR' ? 502
       : 400;
     response.status(status).json({ error: { code: error.code, message: error.message } });
     return;

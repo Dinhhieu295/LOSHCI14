@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Bell, CalendarDays, KeyRound, Moon } from 'lucide-react';
 import { api, assistantProviders, type AiProvider } from './api';
+import TelegramSettingsSection from './TelegramSettingsSection';
 import './planning.css';
 
 type AiSettings = {
@@ -83,6 +84,7 @@ export default function SettingsPage({ dark, reminders, onTheme, onReminders, on
         <button className="soft-button" type="button" onClick={onEditCalendarPreferences}>Chỉnh thói quen</button>
       </div>
     </section>
+    <TelegramSettingsSection />
     <section className="panel planning-panel" aria-labelledby="ai-settings-title">
       <div className="planning-section-head">
         <h2 id="ai-settings-title"><KeyRound size={17} aria-hidden="true" /> Trợ lý AI</h2>
