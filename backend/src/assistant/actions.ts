@@ -291,6 +291,8 @@ export function createAssistantActions(services: AppServices, calendar: TaskCale
       const fields = z.toJSONSchema(action.schema, { io: 'input' });
       if (fields.properties) {
         for (const key of ['priority', 'status', 'prevStatus', 'isDone']) delete fields.properties[key];
+        if (resource === 'projects') delete fields.properties.tag;
+        if (resource === 'courses' && operation === 'create') delete fields.properties.progress;
       }
       return { requiresId: action.needsId, requiresProjectId: resource === 'project-tasks' || workspace === 'project',
         ...(workspace === 'course' ? { requiresCourseId: true } : {}), fields };
@@ -310,13 +312,15 @@ export function createAssistantActions(services: AppServices, calendar: TaskCale
       if (creatingCourse) {
         delete data.schedule;
         delete data.semester;
+        delete data.progress;
       }
       if (resource === 'course-sessions') {
         delete data.periodStart;
         delete data.periodEnd;
       }
-      if (resource === 'projects' && operation === 'create') {
-        delete data.progress;
+      if (resource === 'projects') {
+        delete data.tag;
+        if (operation === 'create') delete data.progress;
       }
       const projectId = args.projectId ?? (resource === 'project-tasks' && context?.kind === 'project' ? context.id : undefined);
       if (operation === 'create' && context?.kind === 'course' && courseResources.has(resource) && !Object.hasOwn(data, 'courseId')) {
@@ -420,7 +424,8 @@ export function createAssistantActions(services: AppServices, calendar: TaskCale
       if (editableTask) {
         const category = details.category ?? original?.category;
         const slot = Object.hasOwn(details, 'fixedSlot') ? details.fixedSlot : original?.fixedSlot;
-        if (category === 'employment' && !slot && operation !== 'create') {
+        const weeklySlots = Object.hasOwn(details, 'weeklySlots') ? details.weeklySlots : original?.weeklySlots;
+        if (category === 'employment' && !slot && !weeklySlots && operation !== 'create') {
           throw new ApplicationError('WEEKLY_TIME_REQUIRED', 'Chọn ngày bắt đầu và khung giờ cho lịch hằng tuần.');
         }
       }
@@ -513,7 +518,8 @@ export function createAssistantActions(services: AppServices, calendar: TaskCale
           if (creatingProjectTask) delete revised.projectId;
           if (editableTask) {
             if (revised.estimate === null) delete revised.estimate;
-            if (Object.hasOwn(changes, 'fixedSlot') && !Object.hasOwn(changes, 'dueDate')) delete revised.dueDate;
+            if ((Object.hasOwn(changes, 'fixedSlot') || Object.hasOwn(changes, 'weeklySlots')) && !Object.hasOwn(changes, 'dueDate')) delete revised.dueDate;
+            if (Array.isArray(changes.weeklySlots)) delete revised.fixedSlot;
           }
           for (const field of fields) {
             if (revised[field.key] === null && !field.nullable && !field.required) delete revised[field.key];
@@ -525,7 +531,7 @@ export function createAssistantActions(services: AppServices, calendar: TaskCale
       const label = editableTask ? (category === 'employment' ? 'Lịch đi làm' : 'Việc cá nhân') : entry.label;
       return { operation, resource: label, resourceKey: resource, target, details: preview, fields, formValues, revise, apply: async () => {
         await validateSchedule?.();
-        if (editableTask && category === 'employment' && operation === 'create' && !details.fixedSlot) {
+        if (editableTask && category === 'employment' && operation === 'create' && !details.fixedSlot && !details.weeklySlots) {
           throw new HttpError(400, 'Chọn ngày và khung giờ cho lịch đi làm.', 'ASSISTANT_MISSING_REQUIRED');
         }
         if (schedule) {

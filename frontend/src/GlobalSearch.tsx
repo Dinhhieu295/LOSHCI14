@@ -109,7 +109,7 @@ export default function GlobalSearch({
 
       const projectResults: Result[] = projects
         .filter((project) =>
-          normalize(`${project.title} ${project.tag} ${project.description}`).includes(term),
+          normalize(`${project.title} ${project.description}`).includes(term),
         )
         .map((project) => ({ kind: 'project', project }));
 
@@ -298,7 +298,7 @@ export default function GlobalSearch({
   const renderMeta = (result: Result) => {
     switch (result.kind) {
       case 'project':
-        return `Dự án${result.project.tag ? ` · ${result.project.tag}` : ''}`;
+        return 'Dự án';
       case 'task':
         return `Task · ${result.project.title}`;
       case 'course':

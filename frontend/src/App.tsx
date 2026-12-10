@@ -5,7 +5,7 @@ import {
   CalendarDays,
   ClipboardList,
   Check,
-  ChevronDown,
+  ChevronRight,
   CircleHelp,
   Clock3,
   Compass,
@@ -24,7 +24,6 @@ import {
   Sparkles,
   Sprout,
   Sun,
-  UserRound,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -177,7 +176,6 @@ const navItems: { id: Section; label: string; icon: typeof LayoutDashboard }[] =
   { id: 'study', label: 'Học tập', icon: GraduationCap },
   { id: 'work', label: 'Công việc', icon: ClipboardList },
   { id: 'calendar', label: 'Lịch trình', icon: CalendarDays },
-  { id: 'personal', label: 'Cá nhân', icon: UserRound },
   { id: 'settings', label: 'Cài đặt', icon: Settings },
 ];
 
@@ -728,14 +726,15 @@ export default function App() {
           </button>
         </div>
         <div className="workspace-label">KHÔNG GIAN CỦA BẠN</div>
-        <div className="workspace-switch">
+        <button type="button" className="workspace-switch" aria-current={section === 'personal' ? 'page' : undefined}
+          onClick={() => { navigateSection('personal'); setMobileNav(false); }}>
           <div className="workspace-avatar">{user.fullName.slice(0, 1).toUpperCase()}</div>
           <div>
             <strong>{user.fullName}</strong>
             <span>Không gian cá nhân</span>
           </div>
-          <ChevronDown size={15} />
-        </div>
+          <ChevronRight size={15} aria-hidden="true" />
+        </button>
         <nav className="main-nav" aria-label="Điều hướng chính">
           {navItems.map(({ id, label, icon: Icon }) => (
             <button
@@ -817,7 +816,7 @@ export default function App() {
                 <strong>Lịch trình:</strong> xem lịch học, hạn công việc và xếp giờ theo từng tuần.
               </li>
               <li>
-                <strong>Cá nhân:</strong> cập nhật hồ sơ và đổi mật khẩu.
+                <strong>Không gian cá nhân:</strong> cập nhật hồ sơ, đổi mật khẩu và chỉnh thói quen xếp lịch.
               </li>
             </ul>
             <p>
@@ -1083,7 +1082,15 @@ export default function App() {
               onNotice={showNotice}
             />
           )}
-          {section === 'personal' && (
+          {section === 'personal' && <div className="planning-page personal-workspace">
+            <header className="planning-heading"><h1>Cá nhân</h1></header>
+            <section className="panel planning-panel" aria-labelledby="calendar-preferences-title">
+              <div className="planning-section-head">
+                <h2 id="calendar-preferences-title"><CalendarDays size={17} aria-hidden="true" /> Thói quen xếp lịch</h2>
+                <button className="soft-button" type="button"
+                  onClick={() => setHabitSurvey({ userId: user.id, onboarding: false })}>Chỉnh thói quen</button>
+              </div>
+            </section>
             <ProfileEditor
               openPasswordForm={openPasswordForm}
               onPasswordOpened={() => setOpenPasswordForm(false)}
@@ -1095,10 +1102,9 @@ export default function App() {
                 setUser(null);
               }}
             />
-          )}
+          </div>}
           {section === 'settings' && <SettingsPage key={user.id} dark={theme === 'dark'} reminders={remindersEnabled}
-            onTheme={(enabled) => setTheme(enabled ? 'dark' : 'light')} onReminders={toggleReminders}
-            onEditCalendarPreferences={() => setHabitSurvey({ userId: user.id, onboarding: false })} />}
+            onTheme={(enabled) => setTheme(enabled ? 'dark' : 'light')} onReminders={toggleReminders} />}
         </div>
       </main>
       {habitSurvey?.userId === user.id && <CalendarPreferencesDialog key={user.id} onboarding={habitSurvey.onboarding}
@@ -1494,7 +1500,6 @@ function ProjectRow({
         </div>
         <span>
           {[
-            project.tag,
             tasks.length ? `${completed}/${tasks.length} task` : '',
             project.description,
           ]

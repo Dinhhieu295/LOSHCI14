@@ -32,9 +32,10 @@ export function CalendarDialog({ title, busy = false, wide = false, onClose, chi
   );
 }
 
-export function TaskSlotEditor({ title, initial, busy, done, editing, errorMessage, onClose, onSave, onReturn, onEditWork }: {
+export function TaskSlotEditor({ title, initial, maxMinutes, busy, done, editing, errorMessage, onClose, onSave, onReturn, onEditWork }: {
   title: string;
   initial: CalendarTime;
+  maxMinutes: number;
   busy: boolean;
   done: boolean;
   editing: boolean;
@@ -65,7 +66,7 @@ export function TaskSlotEditor({ title, initial, busy, done, editing, errorMessa
         <fieldset disabled={busy || done} className="calendar-editor-fields">
           <label className="planning-field">Ngày làm việc <input type="date" required value={date} onChange={(event) => setDate(event.target.value)} /></label>
           <label className="planning-field">Giờ bắt đầu <ClockInput required value={start} onTimeChange={setStart} /></label>
-          <DurationField label="Thời lượng phiên" minutes={length} onChange={setLength} min={15} max={1440} required />
+          <DurationField label="Thời lượng phiên" minutes={length} onChange={setLength} min={15} max={maxMinutes} required />
           {end > 0 && end <= 1440 && <p>Kết thúc lúc {timeLabel(end)}</p>}
         </fieldset>
         {editing && length !== null && length > initial.end - initial.start &&

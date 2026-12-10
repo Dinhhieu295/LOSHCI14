@@ -2,10 +2,13 @@
 
 /* Advanced Project & Task styles */
 .create-project-head-actions { display: flex; align-items: center; gap: 8px; }
+.create-project .form-row { grid-template-columns: 1fr 1fr; }
+.create-project > .planning-actions { margin-top: 12px; }
+@media (max-width: 680px) { .create-project .form-row { grid-template-columns: 1fr; } }
 .project-edit-panel { margin-bottom: 16px; }
 .project-advanced-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   margin-top: 12px;
 }

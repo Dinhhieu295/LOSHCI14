@@ -37,7 +37,7 @@ export function calendarPolicy(preferences: CalendarPreferences | null, recentMo
     });
   return {
     dailyMinutes: preferences?.dailyMinutes ?? 180,
-    sessionMinutes: preferences?.sessionMinutes ?? 90,
+    sessionMinutes: Math.min(preferences?.sessionMinutes ?? 90, preferences?.dailyMinutes ?? 180),
     breakMinutes: preferences?.breakMinutes ?? 15,
     sleep: preferences?.sleep,
     focusWindows: focus ? [
@@ -156,6 +156,17 @@ const periods = { sáng: [420, 720], trưa: [660, 840], chiều: [720, 1080], t�
 const focusPeriods = ['morning', 'afternoon', 'evening'] as const;
 const periodBounds = [[morningStart, afternoonStart], [afternoonStart, eveningStart], [eveningStart, 1440]] as const;
 type PeriodLoad = Record<CalendarPeriod, number>;
+export type CalendarBusySlot = CalendarTime & { rest?: true };
+
+export function calendarRestAfter({ date, end }: CalendarTime, minutes: number): CalendarTime[] {
+  if (minutes <= 0) return [];
+  const until = end + minutes;
+  return [
+    { date, start: end, end: Math.min(1440, until) },
+    { date: shiftCalendarDate(date, 1), start: 0, end: until - 1440 },
+  ].filter((part) => part.start < part.end);
+}
+
 type Day = {
   date: string;
   gaps: CalendarTime[];
@@ -188,6 +199,10 @@ function mergedTimes(intervals: TimeInterval[]) {
   return merged;
 }
 
+export function calendarOccupiedMinutes(intervals: CalendarBusySlot[]) {
+  return mergedTimes(intervals.filter((interval) => !interval.rest)).reduce((sum, { start, end }) => sum + end - start, 0);
+}
+
 export function suggestionDates(work: CalendarWork[], from: string | undefined, today: string) {
   const start = latest(from ?? today, today);
   const defaultEnd = shiftCalendarDate(start, 27);
@@ -199,10 +214,10 @@ export function suggestionDates(work: CalendarWork[], from: string | undefined, 
 }
 
 export function planCalendar(work: CalendarWork[], stored: TaskBlockInput[], dates: string[], defaultEnd: string,
-  windows: AvailabilityWindow[], busyForDay: (date: string) => CalendarTime[], now: CalendarClock, policy = calendarPolicy(null)) {
+  windows: AvailabilityWindow[], busyForDay: (date: string) => CalendarBusySlot[], now: CalendarClock, policy = calendarPolicy(null)) {
   const { dailyMinutes, sessionMinutes, breakMinutes: rest } = policy;
   const anchors = [...new Set([...periodStarts, ...policy.focusWindows.map(({ start }) => roundUp(start))])];
-  const bookedByDay = new Map<string, number>();
+  const bookedByDay = new Map<string, CalendarTime[]>();
   const dayLoad = new Map<string, PeriodLoad>();
   const weekLoad = new Map<string, PeriodLoad>();
   const loadFor = (map: Map<string, PeriodLoad>, key: string) => {
@@ -226,7 +241,9 @@ export function planCalendar(work: CalendarWork[], stored: TaskBlockInput[], dat
       if (!time.finish || compareClock(finish, time.finish) > 0) time.finish = finish;
     }
     bookedByWork.set(key, time);
-    bookedByDay.set(block.date, (bookedByDay.get(block.date) ?? 0) + length);
+    const booked = bookedByDay.get(block.date) ?? [];
+    booked.push(block);
+    bookedByDay.set(block.date, booked);
     countPeriod(loadFor(dayLoad, block.date), block);
     countPeriod(loadFor(weekLoad, weekOf(block.date)), block);
     for (const range of calendarWithBreak(block, rest)) {
@@ -240,15 +257,18 @@ export function planCalendar(work: CalendarWork[], stored: TaskBlockInput[], dat
   const fixedBusy = new Map<string, CalendarTime[]>();
   const transitions = new Map<string, CalendarTime[]>();
   for (const date of dates) {
-    const fixed = mergedTimes(busyForDay(date));
+    const occupied = busyForDay(date);
+    const fixed = mergedTimes(occupied.filter((interval) => !interval.rest));
     const fixedPeriods = emptyLoad();
-    let minutes = 0;
+    const unavailable = fixedBusy.get(date) ?? [];
+    unavailable.push(...occupied.filter((interval) => interval.rest));
+    fixedBusy.set(date, unavailable);
     for (const slot of fixed) {
       const duration = slot.end - slot.start;
       countPeriod(fixedPeriods, slot);
-      minutes += duration;
       const recovery = duration >= 180 ? Math.max(fixedTransition, rest) : 0;
-      for (const part of calendarWithBreak({ date, ...slot }, recovery)) {
+      const fixedSlot = { date, ...slot };
+      for (const part of [fixedSlot, ...calendarRestAfter(fixedSlot, recovery)]) {
         const busy = fixedBusy.get(part.date) ?? [];
         busy.push(part);
         fixedBusy.set(part.date, busy);
@@ -261,7 +281,7 @@ export function planCalendar(work: CalendarWork[], stored: TaskBlockInput[], dat
         }
       }
     }
-    fixedLoads.set(date, { minutes, periods: fixedPeriods });
+    fixedLoads.set(date, { minutes: calendarOccupiedMinutes([...occupied, ...(bookedByDay.get(date) ?? [])]), periods: fixedPeriods });
   }
   const days: Day[] = dates.map((date) => {
     const blocked = [...(fixedBusy.get(date) ?? []), ...(workBusyByDate.get(date) ?? []), ...calendarSleepTimes(date, policy.sleep)]
@@ -282,9 +302,8 @@ export function planCalendar(work: CalendarWork[], stored: TaskBlockInput[], dat
       }
       if (open.end - cursor >= minimumSession) gaps.push({ date, start: cursor, end: open.end });
     }
-    const booked = bookedByDay.get(date) ?? 0;
     const fixed = fixedLoads.get(date)!;
-    return { date, gaps, budget: Math.max(0, dailyMinutes - booked), load: fixed.minutes + booked,
+    return { date, gaps, budget: Math.max(0, dailyMinutes - fixed.minutes), load: fixed.minutes,
       fixedPeriods: fixed.periods, transitions: mergedTimes(transitions.get(date) ?? []),
       periods: loadFor(dayLoad, date), week: loadFor(weekLoad, weekOf(date)) };
   });
@@ -315,7 +334,6 @@ export function planCalendar(work: CalendarWork[], stored: TaskBlockInput[], dat
   const blockedByDependencies: { taskId: string; dependencyIds: string[] }[] = [];
   let remainingMinutes = 0;
   const urgentThrough = shiftCalendarDate(now.date, 1);
-  const stride = roundUp(sessionMinutes + rest);
   for (const item of ordered) {
     const booked = bookedByWork.get(workKey(item)) ?? { past: 0, future: 0 };
     const estimate = durationMinutes(item.estimate);
@@ -351,13 +369,15 @@ export function planCalendar(work: CalendarWork[], stored: TaskBlockInput[], dat
     const gapRoom = (gap: CalendarTime) => {
       const length = gapLength(gap);
       if (length < minimumSession) return 0;
+      if (length <= sessionMinutes) return length;
+      const stride = roundUp(sessionMinutes + rest);
       const count = Math.floor((length - sessionMinutes) / stride) + 1;
       const tail = length - count * stride;
       return count * sessionMinutes + (tail >= minimumSession ? tail : 0);
     };
     const gapCapacity = (day: Day) => day.gaps.reduce((sum, gap) => sum + gapRoom(gap), 0);
-    const schedule = (allowOverBudget: boolean) => {
-      const room = (day: Day) => Math.min(allowOverBudget ? 1440 : Math.max(0, day.budget), gapCapacity(day));
+    const schedule = () => {
+      const room = (day: Day) => Math.min(Math.max(0, day.budget), gapCapacity(day));
       const usable = days.map((day, index) => ({ day, cost: day.load + index * 30 }))
         .filter(({ day }) => day.date <= limit && (!after || day.date >= after.date) &&
           (!pinnedDay || day.date === pinnedDay) && room(day) >= minimumSession)
@@ -443,8 +463,7 @@ export function planCalendar(work: CalendarWork[], stored: TaskBlockInput[], dat
         }
       }
     };
-    if (remaining) schedule(false);
-    if (urgent && remaining) schedule(true);
+    if (remaining) schedule();
     if (!item.assignment && !remaining && finish) plannedFinishes.set(item.taskId, finish);
     if (estimate) remainingMinutes += remaining;
   }

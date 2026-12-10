@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import ClockInput from './ClockInput';
+import DurationField, { formatDuration } from './DurationField';
 import {
   ArrowLeft,
   ArrowRight,
@@ -83,7 +84,6 @@ type CourseDraft = {
   semester: string;
   instructor: string;
   credits: string;
-  progress: string;
   color: string;
 };
 
@@ -93,7 +93,7 @@ type SessionDraft = {
   endTime: string;
   location: string;
   room: string;
-  commuteMinutes: string;
+  commuteMinutes: number;
 };
 
 type ExamDraft = {
@@ -124,7 +124,6 @@ const blankCourse: CourseDraft = {
   semester: '',
   instructor: '',
   credits: '',
-  progress: '0',
   color: '#4f8259',
 };
 
@@ -134,7 +133,7 @@ const blankSession: SessionDraft = {
   endTime: '09:30',
   location: '',
   room: '',
-  commuteMinutes: '0',
+  commuteMinutes: 0,
 };
 
 const emptyExam = (): ExamDraft => ({
@@ -618,14 +617,9 @@ export default function StudyPage({
       return;
     }
     const credits = courseDraft.credits.trim() ? Number(courseDraft.credits) : null;
-    const progress = Number(courseDraft.progress);
 
     if (credits !== null && (!Number.isFinite(credits) || credits < 0 || credits > 100)) {
       setCourseFormError('Số tín chỉ phải từ 0 đến 100.');
-      return;
-    }
-    if (Number.isNaN(progress) || progress < 0 || progress > 100) {
-      setCourseFormError('Tiến độ môn học phải từ 0 đến 100%.');
       return;
     }
 
@@ -638,7 +632,6 @@ export default function StudyPage({
       semester: courseDraft.semester.trim(),
       instructor: courseDraft.instructor.trim(),
       credits,
-      progress,
       ...(!isEdit ? { absences: 0 } : {}),
       color: courseDraft.color.trim() || '#4f8259',
     };
@@ -708,7 +701,6 @@ export default function StudyPage({
       semester: course.semester ?? '',
       instructor: course.instructor ?? '',
       credits: String(course.credits ?? ''),
-      progress: String(course.progress ?? 0),
       color: course.color || '#4f8259',
     });
     setEditingCourse(course.id);
@@ -1005,7 +997,7 @@ export default function StudyPage({
       weekday: Number(sessionDraft.weekday),
       startTime: sessionDraft.startTime,
       endTime: sessionDraft.endTime,
-      commuteMinutes: Number(sessionDraft.commuteMinutes),
+      commuteMinutes: sessionDraft.commuteMinutes,
       location: sessionDraft.location.trim(),
       room: sessionDraft.room.trim(),
       color: '',
@@ -1055,7 +1047,7 @@ export default function StudyPage({
       weekday: String(session.weekday),
       startTime: session.startTime,
       endTime: session.endTime,
-      commuteMinutes: String(session.commuteMinutes ?? 0),
+      commuteMinutes: session.commuteMinutes ?? 0,
       location: session.location,
       room: session.room,
     });
@@ -1087,7 +1079,7 @@ export default function StudyPage({
     if (busy) return;
     const durationMinutes = Number(logDraft.minutes);
     if (!logDraft.date || !Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 1440) {
-      setLogError('Chọn ngày học và nhập từ 1 đến 1.440 phút.');
+      setLogError('Chọn ngày học và nhập thời lượng từ 1 phút đến 24 giờ.');
       return;
     }
     setLogError('');
@@ -1183,11 +1175,8 @@ export default function StudyPage({
             maxLength={80}
           />
         </label>
-        <label>
-          Di chuyển mỗi chiều (phút)
-          <input type="number" min={0} max={120} step={1} inputMode="numeric" value={sessionDraft.commuteMinutes}
-            onChange={(event) => setSessionDraft({ ...sessionDraft, commuteMinutes: event.target.value })} />
-        </label>
+        <DurationField label="Thời gian nghỉ sau buổi học" min={0} max={1440} minutes={sessionDraft.commuteMinutes}
+          onChange={(minutes) => setSessionDraft({ ...sessionDraft, commuteMinutes: minutes ?? 0 })} />
         {sessionFormError && (
           <div className="form-error session-form-actions" role="alert">
             {sessionFormError}
@@ -1230,7 +1219,7 @@ export default function StudyPage({
                 <div className="session-time">
                   <strong>{weekdayNames[session.weekday - 1]}</strong>
                   <span>{session.startTime}–{session.endTime === '24:00' ? '00:00' : session.endTime}</span>
-                  {!!session.commuteMinutes && <span>Di chuyển {session.commuteMinutes} phút mỗi chiều</span>}
+                  {!!session.commuteMinutes && <span>Nghỉ {formatDuration(session.commuteMinutes)} sau buổi học</span>}
                 </div>
                 <span className="session-location">
                   <MapPin size={13} />
@@ -1375,16 +1364,6 @@ export default function StudyPage({
             step="0.5"
             value={courseDraft.credits}
             onChange={(event) => setCourseDraft({ ...courseDraft, credits: event.target.value })}
-          />
-        </label>
-        <label>
-          Tiến độ (%)
-          <input
-            type="number"
-            min="0"
-            max="100"
-            value={courseDraft.progress}
-            onChange={(event) => setCourseDraft({ ...courseDraft, progress: event.target.value })}
           />
         </label>
         <label>
@@ -1781,10 +1760,8 @@ export default function StudyPage({
             <label className="planning-field">Ngày học
               <input type="date" required value={logDraft.date} onChange={(event) => setLogDraft({ ...logDraft, date: event.target.value })} />
             </label>
-            <label className="planning-field">Số phút đã học
-              <input type="number" required min={1} max={1440} step={1} value={logDraft.minutes}
-                onChange={(event) => setLogDraft({ ...logDraft, minutes: event.target.value })} />
-            </label>
+            <DurationField label="Thời lượng đã học" minutes={Number(logDraft.minutes) || null} max={1440} required
+              onChange={(minutes) => setLogDraft({ ...logDraft, minutes: String(minutes ?? '') })} />
           </div>
           <label className="planning-field">Ghi chú
             <input maxLength={500} value={logDraft.note} onChange={(event) => setLogDraft({ ...logDraft, note: event.target.value })} />

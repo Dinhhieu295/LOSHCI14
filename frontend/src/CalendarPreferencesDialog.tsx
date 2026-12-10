@@ -3,6 +3,7 @@ import { api, type CalendarFocusHours, type CalendarPeriod, type CalendarPrefere
   type SleepHours, type SleepTime } from './api';
 import { CalendarDialog } from './CalendarEditors';
 import ClockInput from './ClockInput';
+import DurationField from './DurationField';
 import { calendarAwakeWindow } from './studyPlanning';
 import './planning.css';
 import './timetable.css';
@@ -20,9 +21,9 @@ const defaults: CalendarPreferences = {
   sleep: { weekday: defaultSleep, afterWakeMinutes: 30, beforeSleepMinutes: 30 }, breakMinutes: 15, focusHours: null,
 };
 type Draft = Omit<CalendarPreferences, 'dailyMinutes' | 'sessionMinutes' | 'breakMinutes' | 'sleep'> & {
-  dailyMinutes: number | '';
-  sessionMinutes: number | '';
-  breakMinutes: number | '';
+  dailyMinutes: number | null;
+  sessionMinutes: number | null;
+  breakMinutes: number | null;
   sleep: CalendarSleepSchedule | null;
   focusHours: CalendarFocusHours | null;
 };
@@ -145,7 +146,7 @@ export default function CalendarPreferencesDialog({ onboarding, onClose, onSaved
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !preferences || preferences.dailyMinutes === '' || preferences.sessionMinutes === '' || preferences.breakMinutes === '') return;
+    if (busy || !preferences || preferences.dailyMinutes === null || preferences.sessionMinutes === null || preferences.breakMinutes === null) return;
     if (preferences.sessionMinutes > preferences.dailyMinutes) {
       setError('Thời lượng một phiên phải nhỏ hơn hoặc bằng thời lượng mỗi ngày.');
       return;
@@ -203,34 +204,22 @@ export default function CalendarPreferencesDialog({ onboarding, onClose, onSaved
               onChange={(weekend) => setPreferences({ ...preferences, sleep: { ...sleep, weekend } })} />}
             <p>Có thể nhập khoảng qua nửa đêm, ví dụ ngủ từ 23:00 đến 01:00. LifeOS lấy mốc thức muộn và mốc ngủ sớm để chừa thời gian.</p>
             <div className="calendar-sleep-range-fields">
-              <label className="planning-field">Chờ sau khi thức (phút)
-                <input type="number" min={0} max={120} step={1} inputMode="numeric" required
-                  value={Number.isNaN(sleep.afterWakeMinutes) ? '' : sleep.afterWakeMinutes ?? 0}
-                  onChange={(event) => setPreferences({ ...preferences, sleep: { ...sleep, afterWakeMinutes: event.target.valueAsNumber } })} />
-              </label>
-              <label className="planning-field">Nghỉ trước khi ngủ (phút)
-                <input type="number" min={0} max={120} step={1} inputMode="numeric" required
-                  value={Number.isNaN(sleep.beforeSleepMinutes) ? '' : sleep.beforeSleepMinutes ?? 0}
-                  onChange={(event) => setPreferences({ ...preferences, sleep: { ...sleep, beforeSleepMinutes: event.target.valueAsNumber } })} />
-              </label>
+              <DurationField label="Chờ sau khi thức" min={0} max={120} minutes={sleep.afterWakeMinutes ?? 0}
+                onChange={(minutes) => setPreferences({ ...preferences, sleep: { ...sleep, afterWakeMinutes: minutes ?? 0 } })} />
+              <DurationField label="Nghỉ trước khi ngủ" min={0} max={120} minutes={sleep.beforeSleepMinutes ?? 0}
+                onChange={(minutes) => setPreferences({ ...preferences, sleep: { ...sleep, beforeSleepMinutes: minutes ?? 0 } })} />
             </div>
           </>}
-          <label className="planning-field">Nghỉ giữa các phiên (phút)
-            <input type="number" inputMode="numeric" min={0} max={60} step={1} required value={preferences.breakMinutes}
-              onChange={(event) => setPreferences({ ...preferences, breakMinutes: event.target.value ? event.target.valueAsNumber : '' })} />
-          </label>
+          <DurationField label="Nghỉ giữa các phiên" min={0} max={60} minutes={preferences.breakMinutes}
+            onChange={(breakMinutes) => setPreferences({ ...preferences, breakMinutes })} required />
         </fieldset>
         <fieldset className="calendar-editor-fields" disabled={busy} aria-label="Thói quen tập trung">
           <FocusHoursTable hours={preferences.focusHours} onChange={(focusHours) => setPreferences({ ...preferences, focusHours })} />
-          <label className="planning-field">Thời lượng ngày thường (phút)
-            <input type="number" inputMode="numeric" min={30} max={360} step={1} required value={preferences.dailyMinutes}
-              onChange={(event) => setPreferences({ ...preferences, dailyMinutes: event.target.value ? event.target.valueAsNumber : '' })} />
-            <small>Việc đến hạn hôm nay hoặc ngày mai có thể dùng thêm giờ rảnh.</small>
-          </label>
-          <label className="planning-field">Tối đa mỗi phiên (phút)
-            <input type="number" inputMode="numeric" min={15} max={90} step={1} required value={preferences.sessionMinutes}
-              onChange={(event) => setPreferences({ ...preferences, sessionMinutes: event.target.value ? event.target.valueAsNumber : '' })} />
-          </label>
+          <DurationField label="Tổng thời gian làm việc mỗi ngày" min={30} max={1440} minutes={preferences.dailyMinutes}
+            onChange={(dailyMinutes) => setPreferences({ ...preferences, dailyMinutes })} required />
+          <small>Tính tất cả các mục có giờ trên lịch. Khoảng nghỉ và giờ ngủ chỉ giữ chỗ.</small>
+          <DurationField label="Thời lượng tối đa mỗi phiên" min={15} max={Math.max(15, preferences.dailyMinutes ?? 1440)}
+            minutes={preferences.sessionMinutes} onChange={(sessionMinutes) => setPreferences({ ...preferences, sessionMinutes })} required />
           <label className="calendar-adaptive-option">
             <input type="checkbox" checked={preferences.adaptive} onChange={(event) =>
               setPreferences({ ...preferences, adaptive: event.target.checked })} />

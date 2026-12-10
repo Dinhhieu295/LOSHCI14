@@ -7,7 +7,7 @@ import type {
 import type { LifeOsRepositories, TaskScope } from '../../application/ports/repositories.js';
 import { ApplicationError } from '../../application/errors.js';
 import type { Database } from '../../database/types.js';
-import { assertCalendarAvailable, lockCalendar } from './task-calendar-repository.js';
+import { assertCalendarAvailable, lockCalendar, storedFixedSlots } from './task-calendar-repository.js';
 
 const studyResources = {
   courses: { table: 'courses', fields: { name: 'name', code: 'code', instructor: 'instructor', credits: 'credits', semester: 'semester', progress: 'progress', score10: 'score10', grade: 'grade', gradeComponents: 'grade_components_json', attendance: 'attendance', absences: 'absences', studyHours: 'study_hours', aimStudyHours: 'aim_study_hours', color: 'color', status: 'status' } },
@@ -28,6 +28,7 @@ const fixedSlotValues = (slot?: CalendarTime | null) => ({
   fixed_start_minute: slot?.start ?? null,
   fixed_end_minute: slot?.end ?? null,
 });
+const sortSlots = (slots: CalendarTime[]) => [...slots].sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
 
 function mapAccount(row: Record<string, any>): AccountUser {
   return {
@@ -55,7 +56,8 @@ function mapTask(row: Record<string, any>): Task {
     id: row.id, projectId: row.project_id, title: row.title, priority: row.priority,
     category: row.category,
     fixedSlot,
-    ...(row.category === 'employment' ? { commuteMinutes: row.commute_minutes } : {}),
+    ...(row.category === 'employment' ? { commuteMinutes: row.commute_minutes,
+      weeklySlots: storedFixedSlots(fixedSlot, row.weekly_slots_json) } : {}),
     ...(plannedSlot ? { plannedSlot } : {}),
     subtasksDone: row.subtasks_done, subtasksTotal: row.subtasks_total,
     // Older callers still read dueDate. The scheduled day is authoritative when present.
@@ -209,7 +211,13 @@ export class KyselyLifeOsRepository implements LifeOsRepositories {
   }
 
   async createTask(scope: TaskScope, input: TaskInput, id: string, now: string): Promise<Task> {
-    if (input.category === 'employment' && !input.fixedSlot) {
+    const weekly = 'personalUserId' in scope && input.category === 'employment';
+    if (!weekly && input.weeklySlots?.length) {
+      throw new ApplicationError('WEEKLY_TIME_REQUIRED', 'Chọn loại Việc làm để đặt các buổi hằng tuần.');
+    }
+    const slots = sortSlots(weekly && input.weeklySlots ? input.weeklySlots : input.fixedSlot ? [input.fixedSlot] : []);
+    const fixedSlot = slots[0];
+    if (weekly && !fixedSlot) {
       throw new ApplicationError('WEEKLY_TIME_REQUIRED', 'Chọn ngày bắt đầu và khung giờ cho lịch hằng tuần.');
     }
     const row = {
@@ -217,11 +225,12 @@ export class KyselyLifeOsRepository implements LifeOsRepositories {
       personal_user_id: 'personalUserId' in scope ? scope.personalUserId : null,
       category: 'personalUserId' in scope ? input.category ?? 'personal' : null,
       commute_minutes: 'personalUserId' in scope && input.category === 'employment' ? input.commuteMinutes ?? 0 : 0,
-      ...fixedSlotValues(input.fixedSlot),
-      planned_slot_json: !input.fixedSlot && input.plannedSlot ? JSON.stringify(input.plannedSlot) : null,
+      ...fixedSlotValues(fixedSlot),
+      weekly_slots_json: weekly && slots.length > 1 ? JSON.stringify(slots) : null,
+      planned_slot_json: !fixedSlot && input.plannedSlot ? JSON.stringify(input.plannedSlot) : null,
       title: input.title, priority: input.priority,
       subtasks_done: input.subtasksDone, subtasks_total: input.subtasksTotal,
-      due_date: 'personalUserId' in scope && (input.fixedSlot || input.plannedSlot?.date) ? null : input.dueDate,
+      due_date: 'personalUserId' in scope && (fixedSlot || input.plannedSlot?.date) ? null : input.dueDate,
       assignee: input.assignee, status: input.status, is_done: Number(input.isDone),
       completed_at: input.isDone ? now : null,
       estimate: input.estimate, actual: input.actual, start_day: input.startDay,
@@ -229,12 +238,11 @@ export class KyselyLifeOsRepository implements LifeOsRepositories {
       baseline_duration: input.baselineDuration, is_milestone: Number(input.isMilestone),
       dependencies_json: JSON.stringify(input.dependencies), created_at: now, updated_at: now,
     };
-    if ('personalUserId' in scope && input.fixedSlot) {
-      const slot = input.fixedSlot;
+    if ('personalUserId' in scope && fixedSlot) {
       await db.transaction().execute(async (trx) => {
         await lockCalendar(trx, scope.personalUserId);
         if (!input.isDone || row.category !== 'employment') {
-          await assertCalendarAvailable(trx, scope.personalUserId, [slot], { weekly: row.category === 'employment' });
+          await assertCalendarAvailable(trx, scope.personalUserId, slots, { weekly });
         }
         await trx.insertInto('tasks').values(row).execute();
       });
@@ -251,7 +259,7 @@ export class KyselyLifeOsRepository implements LifeOsRepositories {
       actual: 'actual', startDay: 'start_day', durationDays: 'duration_days', baselineStart: 'baseline_start',
       baselineDuration: 'baseline_duration', isMilestone: 'is_milestone', dependencies: 'dependencies_json',
     };
-    const { category, fixedSlot = patch.plannedSlot ? null : undefined, plannedSlot, commuteMinutes, ...fieldsPatch } = patch;
+    const { category, fixedSlot = patch.plannedSlot ? null : undefined, weeklySlots, plannedSlot, commuteMinutes, ...fieldsPatch } = patch;
     const updates: Record<string, unknown> = { updated_at: now };
     if ('personalUserId' in scope && category !== undefined) updates.category = category;
     for (const [key, value] of Object.entries(fieldsPatch)) {
@@ -265,13 +273,14 @@ export class KyselyLifeOsRepository implements LifeOsRepositories {
     const owner = taskOwner(scope);
     const update = (connection: Kysely<Database>) => connection.updateTable('tasks').set(updates).where('id', '=', taskId)
       .where(owner.column, '=', owner.id).returningAll().executeTakeFirst();
-    const changesSchedule = fixedSlot !== undefined || plannedSlot !== undefined;
+    const changesSchedule = fixedSlot !== undefined || plannedSlot !== undefined || weeklySlots !== undefined;
     const changesDate = changesSchedule || patch.dueDate !== undefined;
     if ('personalUserId' in scope && (changesDate || category !== undefined || commuteMinutes !== undefined || patch.isDone === false)) {
       return db.transaction().execute(async (trx) => {
         await lockCalendar(trx, scope.personalUserId);
         const current = await trx.selectFrom('tasks').select([
-          'fixed_date', 'fixed_start_minute', 'fixed_end_minute', 'planned_slot_json', 'category', 'is_done', 'status', 'commute_minutes',
+          'fixed_date', 'fixed_start_minute', 'fixed_end_minute', 'planned_slot_json', 'weekly_slots_json',
+          'category', 'is_done', 'status', 'commute_minutes',
         ]).where('id', '=', taskId).where(owner.column, '=', owner.id).executeTakeFirst();
         if (!current) return undefined;
         const currentSlot = current.fixed_date && current.fixed_start_minute !== null && current.fixed_end_minute !== null
@@ -295,6 +304,13 @@ export class KyselyLifeOsRepository implements LifeOsRepositories {
         }
         const nextCategory = category ?? current.category;
         const weekly = nextCategory === 'employment';
+        if (!weekly && weeklySlots?.length) {
+          throw new ApplicationError('WEEKLY_TIME_REQUIRED', 'Chọn loại Việc làm để đặt các buổi hằng tuần.');
+        }
+        const currentSlots = storedFixedSlots(currentSlot, current.weekly_slots_json);
+        const nextSlots = sortSlots(weekly && weeklySlots ? weeklySlots : nextSlot
+          ? [nextSlot, ...(weekly ? currentSlots.slice(1) : [])] : []);
+        nextSlot = nextSlots[0] ?? null;
         if (category !== undefined || commuteMinutes !== undefined) {
           updates.commute_minutes = weekly ? commuteMinutes ?? current.commute_minutes : 0;
         }
@@ -302,6 +318,9 @@ export class KyselyLifeOsRepository implements LifeOsRepositories {
           Object.assign(updates, fixedSlotValues(nextSlot));
           updates.planned_slot_json = !nextSlot && nextPlan && Object.keys(nextPlan).length ? JSON.stringify(nextPlan) : null;
           updates.due_date = nextSlot || nextPlan?.date ? null : patch.dueDate ?? null;
+        }
+        if (changesDate || category !== undefined) {
+          updates.weekly_slots_json = weekly && nextSlots.length > 1 ? JSON.stringify(nextSlots) : null;
         }
         if (weekly && !nextSlot) {
           throw new ApplicationError('WEEKLY_TIME_REQUIRED', 'Chọn ngày bắt đầu và khung giờ cho lịch hằng tuần.');
@@ -313,10 +332,9 @@ export class KyselyLifeOsRepository implements LifeOsRepositories {
           }
           const wasPaused = Boolean(current.is_done) || current.status === 'done';
           const paused = patch.isDone ?? wasPaused;
-          const changed = nextSlot.date !== current.fixed_date || nextSlot.start !== current.fixed_start_minute ||
-            nextSlot.end !== current.fixed_end_minute || nextCategory !== current.category;
+          const changed = JSON.stringify(nextSlots) !== JSON.stringify(currentSlots) || nextCategory !== current.category;
           if ((!weekly || !paused) && (changed || (weekly && wasPaused))) {
-            await assertCalendarAvailable(trx, scope.personalUserId, [nextSlot], { weekly, ignoredFixedTaskId: taskId });
+            await assertCalendarAvailable(trx, scope.personalUserId, nextSlots, { weekly, ignoredFixedTaskId: taskId });
           }
         }
         const row = await update(trx);

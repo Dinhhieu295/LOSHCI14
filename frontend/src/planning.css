@@ -103,10 +103,21 @@
 .planning-scale ul { margin-top: 10px; }
 .planning-page :is(.soft-button, .primary-button) { min-height: 38px; text-align: left; }
 .planning-page button:disabled:not([aria-pressed]) { cursor: default; }
+.duration-control { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.duration-control > span { font-weight: 600; }
 .duration-field {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(76px, auto);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: end;
   gap: 8px;
   min-width: 0;
+}
+.weekly-schedule-fields { display: grid; gap: 10px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.weekly-schedule-fields legend { margin-bottom: 8px; font-weight: 650; }
+.weekly-schedule-fields > button { justify-self: start; }
+.weekly-schedule-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 8px; align-items: end; }
+@media (max-width: 520px) {
+  .weekly-schedule-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .weekly-schedule-row > label:first-of-type { grid-column: 1 / -1; }
+  .weekly-schedule-row > button { justify-self: start; }
 }

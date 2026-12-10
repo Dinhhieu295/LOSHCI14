@@ -51,6 +51,7 @@ export interface ProjectTask {
   projectId: string | null;
   category: TaskCategory | null;
   fixedSlot: CalendarTime | null;
+  weeklySlots?: CalendarTime[] | null;
   commuteMinutes?: number;
   plannedSlot?: PlannedTaskTime | null;
   title: string;

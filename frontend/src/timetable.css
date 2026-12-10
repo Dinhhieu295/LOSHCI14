@@ -74,9 +74,9 @@
 .calendar-page [data-kind='suggestion'] { --entry-accent: #9d6d30; --entry-bg: #fff4dd; --entry-text: #694415; }
 .calendar-page [data-kind='deadline'] { --entry-accent: #ae5840; --entry-bg: #fcebe4; --entry-text: #763323; }
 .calendar-page [data-kind='sleep'] { --entry-accent: #74829b; --entry-bg: #74829b19; }
-.calendar-page [data-kind='commute'] { --entry-accent: #9c7440; --entry-bg: #a878361f; }
-.calendar-sleep-range, .calendar-commute-range { position: absolute; inset-inline: 0; background: var(--entry-bg); pointer-events: none; }
-.calendar-commute-range { border-block: 1px dashed var(--entry-accent); }
+.calendar-page [data-kind='rest'] { --entry-accent: #9c7440; --entry-bg: #a878361f; }
+.calendar-sleep-range, .calendar-rest-range { position: absolute; inset-inline: 0; background: var(--entry-bg); pointer-events: none; }
+.calendar-rest-range { border-block: 1px dashed var(--entry-accent); }
 :root[data-theme='dark'] .calendar-page [data-kind='course'] { --entry-accent: #8cb6e1; --entry-bg: #223747; --entry-text: #d2e6ff; }
 :root[data-theme='dark'] .calendar-page [data-kind='personal'] { --entry-accent: #c39be6; --entry-bg: #392c48; --entry-text: #eedfff; }
 :root[data-theme='dark'] .calendar-page [data-kind='fixed-task'] { --entry-accent: #76c9bd; --entry-bg: #24403c; --entry-text: #d1f3ec; }

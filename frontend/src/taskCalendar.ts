@@ -15,6 +15,16 @@ export const dateOf = (date: string) => new Date(`${date}T12:00:00`);
 export const roundTime = (minute: number) => Math.ceil(minute / stepMinutes) * stepMinutes;
 export const overlaps = (a: CalendarTime, b: CalendarTime) => a.date === b.date && a.start < b.end && b.start < a.end;
 
+export function occupiedMinutes(times: CalendarTime[]) {
+  let end = 0;
+  let minutes = 0;
+  for (const time of [...times].sort((a, b) => a.start - b.start)) {
+    minutes += Math.max(0, time.end - Math.max(time.start, end));
+    end = Math.max(end, time.end);
+  }
+  return minutes;
+}
+
 export function shiftDate(day: Date, days: number) {
   return new Date(day.getFullYear(), day.getMonth(), day.getDate() + days, 12);
 }
@@ -27,12 +37,13 @@ export function datesFrom(day: Date, count = 7) {
   return Array.from({ length: count }, (_, index) => localDate(shiftDate(day, index)));
 }
 
-function fixedTaskOccurrence(task: ProjectTask, date: string): CalendarTime | null {
+function fixedTaskOccurrences(task: ProjectTask, date: string): CalendarTime[] {
   const slot = task.fixedSlot;
-  if (!slot) return null;
-  if (task.category !== 'employment') return slot.date === date ? slot : null;
-  if (!undone(task) || date < slot.date || weekdayOf(dateOf(date)) !== weekdayOf(dateOf(slot.date))) return null;
-  return { ...slot, date };
+  if (task.category !== 'employment') return slot?.date === date ? [slot] : [];
+  if (!undone(task)) return [];
+  const weekday = weekdayOf(dateOf(date));
+  return (task.weeklySlots ?? (slot ? [slot] : [])).flatMap((occurrence) =>
+    date >= occurrence.date && weekdayOf(dateOf(occurrence.date)) === weekday ? [{ ...occurrence, date }] : []);
 }
 
 export type CalendarEntry =
@@ -56,11 +67,10 @@ export function fixedCalendarEntries(days: string[], courses: Course[], sessions
       const range = parseTimeRange(event.time);
       return range ? [{ id: event.id, kind: 'personal', date, start: range[0], end: range[1], title: event.title, event }] : [];
     }),
-    ...personalTasks.flatMap((task): CalendarEntry[] => {
-      const occurrence = fixedTaskOccurrence(task, date);
-      return occurrence ? [{ ...occurrence, id: `fixed-${task.id}-${date}`, kind: 'fixed-task',
-        title: task.title, taskId: task.id, done: !undone(task) }] : [];
-    }),
+    ...personalTasks.flatMap((task): CalendarEntry[] => fixedTaskOccurrences(task, date).map((occurrence) => ({
+      ...occurrence, id: `fixed-${task.id}-${date}-${occurrence.start}`, kind: 'fixed-task',
+      title: task.title, taskId: task.id, done: !undone(task),
+    }))),
   ]);
 }
 
@@ -77,28 +87,22 @@ export function undone(task: Pick<ProjectTask, 'isDone' | 'status'>) {
 }
 
 export function fixedTaskTimes(tasks: ProjectTask[], dates: string[]) {
-  return dates.flatMap((date) => tasks.flatMap((task) => {
-    const occurrence = fixedTaskOccurrence(task, date);
-    return occurrence ? [occurrence] : [];
-  }));
+  return dates.flatMap((date) => tasks.flatMap((task) => fixedTaskOccurrences(task, date)));
 }
 
-export function calendarCommuteTimes(days: string[], sessions: CourseSession[], personalTasks: ProjectTask[]) {
+export function calendarRestTimes(days: string[], sessions: CourseSession[], personalTasks: ProjectTask[]) {
   const knownDays = new Set(days);
-  const nearby = new Set(days.flatMap((date) => [localDate(shiftDate(dateOf(date), -1)), date, localDate(shiftDate(dateOf(date), 1))]));
+  const nearby = new Set(days.flatMap((date) => [localDate(shiftDate(dateOf(date), -1)), date]));
   const shifts = personalTasks.filter((task) => task.category === 'employment' && task.commuteMinutes);
   const classes = sessions.filter((session) => session.commuteMinutes);
   const buffers = (slot: CalendarTime, minutes: number, id: string, title: string) => {
     const { date, start, end } = slot;
-    const previous = localDate(shiftDate(dateOf(date), -1));
     const next = localDate(shiftDate(dateOf(date), 1));
     return [
-      { date: previous, start: 1440 + start - minutes, end: 1440 },
-      { date, start: Math.max(0, start - minutes), end: start },
       { date, start: end, end: Math.min(1440, end + minutes) },
       { date: next, start: 0, end: end + minutes - 1440 },
     ].flatMap((time) => knownDays.has(time.date) && time.start < time.end
-      ? [{ ...time, id: `${id}-${time.date}-${time.start}`, title: `Giờ di chuyển quanh ${title}` }] : []);
+      ? [{ ...time, id: `${id}-${date}-${start}-${time.date}`, title: `Giờ nghỉ sau ${title}` }] : []);
   };
   return [...nearby].flatMap((date) => {
     const day = weekdayOf(dateOf(date));
@@ -107,10 +111,8 @@ export function calendarCommuteTimes(days: string[], sessions: CourseSession[], 
         const range = session.weekday === day ? parseTimeRange(`${session.startTime}–${session.endTime}`) : null;
         return range ? buffers({ date, start: range[0], end: range[1] }, session.commuteMinutes!, session.id, 'lịch học') : [];
       }),
-      ...shifts.flatMap((task) => {
-        const slot = fixedTaskOccurrence(task, date);
-        return slot ? buffers(slot, task.commuteMinutes!, task.id, task.title) : [];
-      }),
+      ...shifts.flatMap((task) => fixedTaskOccurrences(task, date)
+        .flatMap((slot) => buffers(slot, task.commuteMinutes!, task.id, task.title))),
     ];
   });
 }

@@ -11,7 +11,6 @@ import {
   Pencil,
   Pin,
   Plus,
-  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -46,7 +45,6 @@ type Props = {
 type ProjectDraft = {
   title: string;
   description: string;
-  tag: string;
   startDate: string;
   endDate: string;
   isPinned: boolean;
@@ -55,7 +53,6 @@ type ProjectDraft = {
 const emptyProjectDraft: ProjectDraft = {
   title: '',
   description: '',
-  tag: '',
   startDate: '',
   endDate: '',
   isPinned: false,
@@ -123,7 +120,6 @@ export default function ProjectsPage({
   }, [filterStorageKey]);
 
   const [showForm, setShowForm] = useState(false);
-  const [showCreateAdvanced, setShowCreateAdvanced] = useState(false);
   const [projectDraft, setProjectDraft] = useState<ProjectDraft>(emptyProjectDraft);
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
   const [editProjectDraft, setEditProjectDraft] = useState<ProjectDraft>(emptyProjectDraft);
@@ -308,7 +304,6 @@ export default function ProjectsPage({
     return {
       title: d.title.trim(),
       description: d.description.trim(),
-      tag: d.tag.trim(),
       startDate: d.startDate || null,
       endDate: d.endDate || null,
       daysLeft: computedDaysLeft,
@@ -331,7 +326,6 @@ export default function ProjectsPage({
     try {
       await api('/projects', { method: 'POST', body: JSON.stringify(payload) });
       setProjectDraft(emptyProjectDraft);
-      setShowCreateAdvanced(false);
       setShowForm(false);
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Không tạo được dự án.';
@@ -360,7 +354,6 @@ export default function ProjectsPage({
     setEditProjectDraft({
       title: project.title,
       description: project.description ?? '',
-      tag: project.tag ?? '',
       startDate: project.startDate ?? '',
       endDate: project.endDate ?? '',
       isPinned: Boolean(project.isPinned),
@@ -588,15 +581,6 @@ export default function ProjectsPage({
               />
             </label>
             <label>
-              Nhãn / Tag
-              <input
-                value={editProjectDraft.tag}
-                onChange={(e) => setEditProjectDraft({ ...editProjectDraft, tag: e.target.value })}
-                maxLength={80}
-                placeholder="Ví dụ: AI / Web"
-              />
-            </label>
-            <label>
               Ngày bắt đầu
               <input
                 type="date"
@@ -734,16 +718,8 @@ export default function ProjectsPage({
           <div className="create-project-head">
             <div>
               <h3>Dự án mới</h3>
-              <p>Bắt đầu bằng một cái tên bạn yêu thích và thiết lập mục tiêu chi tiết.</p>
             </div>
             <div className="create-project-head-actions">
-              <button
-                type="button"
-                className="soft-button"
-                onClick={() => setShowCreateAdvanced((v) => !v)}
-              >
-                <SlidersHorizontal size={14} /> {showCreateAdvanced ? 'Ẩn chi tiết' : 'Thiết lập nâng cao'}
-              </button>
               <button
                 type="button"
                 className="icon-button"
@@ -775,47 +751,38 @@ export default function ProjectsPage({
               onChange={(event) => setProjectDraft({ ...projectDraft, description: event.target.value })}
               maxLength={10000}
             />
+          </div>
+          <div className="project-advanced-grid">
+            <label>
+              Ngày bắt đầu
+              <input
+                type="date"
+                value={projectDraft.startDate}
+                onChange={(e) => setProjectDraft({ ...projectDraft, startDate: e.target.value })}
+              />
+            </label>
+            <label>
+              Ngày kết thúc
+              <input
+                type="date"
+                value={projectDraft.endDate}
+                onChange={(e) => setProjectDraft({ ...projectDraft, endDate: e.target.value })}
+              />
+            </label>
+            <label className="checkbox-inline-label">
+              <input
+                type="checkbox"
+                checked={projectDraft.isPinned}
+                onChange={(e) => setProjectDraft({ ...projectDraft, isPinned: e.target.checked })}
+              />
+              <span>Ghim dự án lên đầu</span>
+            </label>
+          </div>
+          <div className="planning-actions">
             <button className="primary-button" disabled={busy}>
               {busy ? 'Đang tạo…' : 'Tạo dự án'}
             </button>
           </div>
-          {showCreateAdvanced && (
-            <div className="project-advanced-grid">
-              <label>
-                Nhãn / Tag
-                <input
-                  placeholder="Ví dụ: AI / Web, Cá nhân"
-                  value={projectDraft.tag}
-                  onChange={(e) => setProjectDraft({ ...projectDraft, tag: e.target.value })}
-                  maxLength={80}
-                />
-              </label>
-              <label>
-                Ngày bắt đầu
-                <input
-                  type="date"
-                  value={projectDraft.startDate}
-                  onChange={(e) => setProjectDraft({ ...projectDraft, startDate: e.target.value })}
-                />
-              </label>
-              <label>
-                Ngày kết thúc
-                <input
-                  type="date"
-                  value={projectDraft.endDate}
-                  onChange={(e) => setProjectDraft({ ...projectDraft, endDate: e.target.value })}
-                />
-              </label>
-              <label className="checkbox-inline-label">
-                <input
-                  type="checkbox"
-                  checked={projectDraft.isPinned}
-                  onChange={(e) => setProjectDraft({ ...projectDraft, isPinned: e.target.checked })}
-                />
-                <span>Ghim dự án lên đầu</span>
-              </label>
-            </div>
-          )}
           {projectFormError && (
             <div className="form-error" role="alert">
               {projectFormError}
@@ -900,7 +867,6 @@ export default function ProjectsPage({
                   disabled={itemBusyId === project.id} onClick={() => void deleteProject(project)}><Trash2 size={16} /></button>
               </div>
             </div>
-            {project.tag && <span className="project-card-tag">{project.isPinned ? '📌 ' : ''}{project.tag}</span>}
             <h3><a className="project-card-link" href={`/projects?project=${encodeURIComponent(project.id)}`} onClick={(event) => {
               if (!onSelectProject || event.button !== 0 || event.ctrlKey || event.shiftKey || event.metaKey || event.altKey) return;
               event.preventDefault();

@@ -10,7 +10,7 @@ import AssignmentEditor from './AssignmentEditor';
 import ProjectTaskEditor from './ProjectTaskEditor';
 import { allDayAvailability, calendarSleepTimes, dateLabel, defaultAvailability, getFreeDays, localDate, parseTimeRange, timeLabel, weekdays } from './studyPlanning';
 import {
-  buildQueue, calendarCommuteTimes, collectWork, dateOf, datesFrom, durationMinutes, fixedCalendarEntries, fixedTaskTimes, layoutDay, overlaps, plannedBounds, queueSessionMinutes, roundTime,
+  buildQueue, calendarRestTimes, collectWork, dateOf, datesFrom, durationMinutes, fixedCalendarEntries, fixedTaskTimes, layoutDay, occupiedMinutes, overlaps, plannedBounds, queueSessionMinutes, roundTime,
   shiftDate, startOfWeek, stepMinutes, undone, weekdayOf, workCategoryLabels,
   type CalendarEntry, type QueueItem, type WorkItem,
 } from './taskCalendar';
@@ -148,26 +148,25 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
   for (const block of preview ?? []) {
     previewDays.set(block.date, (previewDays.get(block.date) ?? 0) + block.end - block.start);
   }
-  const bookedMinutes = new Map<string, number>();
-  for (const block of blocks ?? []) {
-    if (previewDays.has(block.date)) bookedMinutes.set(block.date, (bookedMinutes.get(block.date) ?? 0) + block.end - block.start);
-  }
+  const previewFixed = fixedCalendarEntries([...previewDays.keys()], courses, sessions, schedule, personalTasks);
+  const booked = [...(blocks ?? []), ...previewFixed];
   let extraMinutes = 0;
   if (suggestionDailyMinutes !== undefined) {
     for (const [date, minutes] of previewDays) {
-      const dailyRoom = Math.max(0, suggestionDailyMinutes - (bookedMinutes.get(date) ?? 0));
+      const dailyRoom = Math.max(0, suggestionDailyMinutes - occupiedMinutes(booked.filter((item) => item.date === date)));
       extraMinutes += Math.max(0, minutes - dailyRoom);
     }
   }
   const remainingMinutes = preview ? visibleQueue.reduce((total, item) => total + (item.remaining ?? 0), 0) : 0;
+  const maxSessionMinutes = preferences?.sessionMinutes ?? 90;
   const suggestionWarning = [
-    extraMinutes > 0 && `Vượt mức ngày thường ${minutesLabel(extraMinutes)}`,
+    extraMinutes > 0 && `Vượt tổng thời gian mỗi ngày ${minutesLabel(extraMinutes)}`,
     remainingMinutes > 0 && `Còn ${minutesLabel(remainingMinutes)} chưa xếp được`,
     preview && dependencyWarning,
   ].filter(Boolean).join(' · ');
   const activeIds = new Set(courses.filter((course) => course.status === 'Active').map((course) => course.id));
   const activeSessions = sessions.filter((session) => activeIds.has(session.courseId));
-  const commutes = calendarCommuteTimes(days, activeSessions, personalTasks);
+  const restRanges = calendarRestTimes(days, activeSessions, personalTasks);
   const hasDeadlines = days.some((date) => deadlines.has(date));
   const malformed = schedule.filter((entry) => days.includes(entry.date) && !parseTimeRange(entry.time));
 
@@ -193,9 +192,9 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
     }
   };
 
-  const conflictFor = (target: CalendarTime, ignoreId?: string, includeCommute = true) =>
+  const conflictFor = (target: CalendarTime, ignoreId?: string, includeRest = true) =>
     [...fixedCalendarEntries([target.date], courses, sessions, schedule, personalTasks),
-      ...(includeCommute ? calendarCommuteTimes([target.date], activeSessions, personalTasks) : []),
+      ...(includeRest ? calendarRestTimes([target.date], activeSessions, personalTasks) : []),
       ...[...(blocks ?? []), ...(preview ?? [])].map((block) => ({
       ...block, title: tasks.get(block.taskId)?.task.title ?? 'phiên làm việc đã xếp',
     }))].find((entry) => entry.id !== ignoreId && overlaps(entry, target))?.title;
@@ -324,7 +323,8 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
     const planned = item.task.plannedSlot;
     const date = planned?.date ?? (days.includes(today) ? today : days[0]);
     const bounds = plannedBounds(item.task);
-    const duration = Math.min(queueSessionMinutes(item), Math.max(stepMinutes, (bounds.end ?? 1440) - (bounds.start ?? 0)));
+    const duration = Math.min(queueSessionMinutes(item), maxSessionMinutes,
+      Math.max(stepMinutes, (bounds.end ?? 1440) - (bounds.start ?? 0)));
     const defaultStart = date === today ? Math.max(420, roundTime(now.getHours() * 60 + now.getMinutes())) : 540;
     const start = Math.min(1440 - duration, Math.max(0, bounds.start ?? Math.min(defaultStart, (bounds.end ?? 1440) - duration)));
     setOperationError('');
@@ -483,7 +483,7 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
                     <button className="soft-button" type="button" aria-label={`Xếp giờ cho ${item.task.title}`} disabled={busy || !!loadError}
                       onClick={() => selectSlot(item)}>Xếp giờ</button>
                     <button type="button" className="calendar-grip" aria-label={`Kéo ${item.task.title} vào lịch`} disabled={busy || !!loadError}
-                      {...handle({ title: item.task.title, taskId: item.task.id, duration: queueSessionMinutes(item) })}
+                      {...handle({ title: item.task.title, taskId: item.task.id, duration: Math.min(queueSessionMinutes(item), maxSessionMinutes) })}
                       onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selectSlot(item); } }}>
                       <GripVertical size={18} />
                     </button>
@@ -499,7 +499,7 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
           <div className="calendar-legend"><span data-kind="course">Lớp học cố định</span><span data-kind="personal">Cá nhân</span>
             {preferences?.sleep && <span data-kind="sleep">Giờ ngủ và khoảng đệm</span>}
             {appointments.length > 0 && <span data-kind="fixed-task">Việc cố định</span>}
-            {commutes.length > 0 && <span data-kind="commute">Giờ di chuyển</span>}
+            {restRanges.length > 0 && <span data-kind="rest">Giờ nghỉ sau lịch học và ca làm</span>}
             <span data-kind="task">Việc đã xếp giờ</span><span data-kind="deadline">Hạn chót</span>
             {preview?.length ? <span data-kind="suggestion">Gợi ý</span> : null}</div>
           <div className="calendar-viewport" ref={viewport} tabIndex={0} aria-label="Lưới lịch tuần, có thể cuộn ngang">
@@ -534,7 +534,7 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
                 aria-label={dateLabel(date)} style={{ height: (bottomMinute - topMinute) * pixelsPerMinute }}>
                 {calendarSleepTimes(date, preferences?.sleep).map(({ start, end }) => <div key={start} className="calendar-sleep-range" data-kind="sleep"
                   aria-hidden="true" style={{ top: start * pixelsPerMinute, height: (end - start) * pixelsPerMinute }} />)}
-                {commutes.filter((item) => item.date === date).map((item) => <div key={item.id} className="calendar-commute-range" data-kind="commute" role="img"
+                {restRanges.filter((item) => item.date === date).map((item) => <div key={item.id} className="calendar-rest-range" data-kind="rest" role="img"
                   aria-label={`${item.title} · ${periodLabel(item)}`}
                   style={{ top: item.start * pixelsPerMinute, height: (item.end - item.start) * pixelsPerMinute }} />)}
                 {layoutDay(entries.filter((entry) => entry.date === date)).map(({ entry, lane, count }) => {
@@ -543,7 +543,7 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
                   const isWork = entry.kind === 'task' || entry.kind === 'suggestion';
                   const conflicted = (isWork || entry.kind === 'fixed-task') &&
                     (fixed.some((other) => other.id !== entry.id && overlaps(entry, other)) ||
-                      (isWork && commutes.some((other) => overlaps(entry, other))));
+                      (isWork && restRanges.some((other) => overlaps(entry, other))));
                   const timeWithConflict = conflicted ? `${time} · Trùng lịch` : time;
                   const fixedTask = entry.kind === 'fixed-task' ? tasks.get(entry.taskId) : undefined;
                   const category = fixedTask?.task.category === 'employment' ? `${fixedTask.group.title} · Hằng tuần` : fixedTask?.group.title;
@@ -598,7 +598,8 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
       {(drag?.block || drag?.draftId) && <div className="calendar-mobile-drop" data-calendar-queue>
         Thả vào đây để trả về hàng đợi
       </div>}
-      {editor?.kind === 'task' && editTask && <TaskSlotEditor title={editTask.task.title} initial={editor.initial} busy={busy} errorMessage={operationError}
+      {editor?.kind === 'task' && editTask && <TaskSlotEditor title={editTask.task.title} initial={editor.initial}
+        maxMinutes={maxSessionMinutes} busy={busy} errorMessage={operationError}
         done={!undone(editTask.task)} editing={Boolean(editor.block)} onClose={() => setEditor(null)}
         onEditWork={() => setEditor({ kind: 'work', taskId: editTask.task.id })}
         onReturn={editor.block ? () => void returnToQueue(editor.block!) : editor.draftId ? () => returnDraft(editor.draftId!) : undefined}
@@ -640,7 +641,7 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
           saving={busy} onSave={saveAvailability}
           days={getFreeDays(now, availability ?? preferences?.defaultAvailability ?? defaultAvailability, activeSessions, schedule,
             { blocked: [...fixedTaskTimes(personalTasks, datesFrom(now)),
-            ...calendarCommuteTimes(datesFrom(now), activeSessions, personalTasks),
+            ...calendarRestTimes(datesFrom(now), activeSessions, personalTasks),
             ...datesFrom(now).flatMap((date) => calendarSleepTimes(date, preferences?.sleep)), ...blocks] })} />
         {operationError && <p className="form-error" role="alert">{operationError}</p>}
       </CalendarDialog>}

@@ -1,38 +1,48 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
-type Unit = 'hours' | 'minutes';
-const factors: Record<Unit, number> = { hours: 60, minutes: 1 };
-const amountFor = (minutes: number | null, unit: Unit) =>
-  minutes === null ? '' : String(Math.round(minutes / factors[unit] * 100) / 100);
+const split = (minutes: number | null): [string, string] => minutes === null
+  ? ['', ''] : [String(Math.floor(minutes / 60)), String(minutes % 60)];
 
-export default function DurationField({ label, minutes, onChange, min = 1, max = 60_000, required = false }: {
+export default function DurationField({ label, minutes, onChange, min = 1, max = 60_000, required = false, name }: {
   label: string;
   minutes: number | null;
-  onChange: (minutes: number | null) => void;
+  onChange?: (minutes: number | null) => void;
   min?: number;
   max?: number;
   required?: boolean;
+  name?: string;
 }) {
-  const [unit, setUnit] = useState<Unit>('hours');
-  const [amount, setAmount] = useState(() => amountFor(minutes, 'hours'));
-  return <div className="duration-field">
-    <label className="planning-field">{label}
-      <input type="number" step="any" inputMode="decimal" min={min / factors[unit]} max={max / factors[unit]}
-        required={required} value={amount} onChange={(event) => {
-          const value = event.target.value;
-          setAmount(value);
-          onChange(value === '' ? null : Math.round(Number(value) * factors[unit]));
-        }} />
-    </label>
-    <label className="planning-field">Đơn vị
-      <select value={unit} onChange={(event) => {
-        const next = event.target.value as Unit;
-        setUnit(next);
-        setAmount(amountFor(minutes, next));
-      }}>
-        <option value="hours">Giờ</option>
-        <option value="minutes">Phút</option>
-      </select>
-    </label>
+  const id = useId();
+  const [[hours, remainder], setParts] = useState(() => split(minutes));
+  const total = hours === '' && remainder === '' ? null : Number(hours) * 60 + Number(remainder);
+  const error = total === null
+    ? required ? 'Nhập số giờ hoặc số phút.' : ''
+    : total < min || total > max ? `Thời lượng phải từ ${formatDuration(min)} đến ${formatDuration(max)}.` : '';
+
+  function update(nextHours: string, nextRemainder: string) {
+    setParts([nextHours, nextRemainder]);
+    onChange?.(nextHours === '' && nextRemainder === '' ? null : Number(nextHours) * 60 + Number(nextRemainder));
+  }
+
+  return <div className="duration-control" role="group" aria-labelledby={id}>
+    <span id={id}>{label}</span>
+    <div className="duration-field">
+      <label className="planning-field">Giờ
+        <input aria-label={`${label}, giờ`} type="number" step={1} inputMode="numeric" min={0} max={Math.floor(max / 60)}
+          ref={(input) => input?.setCustomValidity(error)} value={hours}
+          onChange={(event) => update(event.target.value, remainder)} />
+      </label>
+      <label className="planning-field">Phút
+        <input aria-label={`${label}, phút`} type="number" step={1} inputMode="numeric" min={0} max={59}
+          value={remainder} onChange={(event) => update(hours, event.target.value)} />
+      </label>
+    </div>
+    {name && <input type="hidden" name={name} value={total ?? ''} />}
   </div>;
+}
+
+export function formatDuration(minutes: number) {
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  return [hours > 0 && `${hours} giờ`, (remainder > 0 || !hours) && `${remainder} phút`].filter(Boolean).join(' ');
 }

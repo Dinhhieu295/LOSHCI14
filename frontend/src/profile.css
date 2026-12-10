@@ -1,4 +1,7 @@
 .profile-panel { margin-bottom: 16px; }
+.workspace-switch { width: 100%; text-align: left; }
+.workspace-switch:hover, .workspace-switch[aria-current='page'] { border-color: #729583; }
+.personal-workspace { display: grid; gap: 16px; }
 .profile-panel .panel-heading { align-items: center; flex-wrap: wrap; gap: 12px; }
 .profile-panel .panel-heading h3 { margin: 0; color: #334235; font-size: 15px; }
 .profile-panel .panel-heading p { margin: 5px 0 0; color: #849084; font-size: 11px; }

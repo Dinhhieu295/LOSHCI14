@@ -7,15 +7,15 @@ const fieldsByResource: Record<string, readonly string[]> = {
   exams: ['title', 'date', 'type', 'weight', 'prepProgress'],
   notes: ['title', 'content', 'date'],
   schedule: ['title', 'date', 'time', 'color'],
-  'course-sessions': ['weekday', 'startTime', 'endTime', 'location', 'room'],
+  'course-sessions': ['weekday', 'startTime', 'endTime', 'location', 'room', 'commuteMinutes'],
   'study-logs': ['date', 'durationMinutes', 'note'],
-  projects: ['title', 'description', 'startDate', 'endDate', 'tag'],
+  projects: ['title', 'description', 'startDate', 'endDate'],
   'project-tasks': ['title', 'dueDate', 'estimate', 'assignee'],
   tasks: ['title', 'dueDate', 'estimate'],
   profile: ['fullName', 'dob', 'phone', 'location', 'bio'],
 };
 
-export const personalDraftFields = new Set(['title', 'estimate', 'category', 'fixedSlot', 'dueDate']);
+export const personalDraftFields = new Set(['title', 'estimate', 'category', 'fixedSlot', 'weeklySlots', 'commuteMinutes', 'dueDate']);
 export const hasDraftFields = (resource: string) => resource === 'tasks' || Object.hasOwn(fieldsByResource, resource);
 
 type ScalarSchema = {

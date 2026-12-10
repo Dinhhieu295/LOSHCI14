@@ -2,8 +2,12 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Bot, Paperclip, Send, X } from 'lucide-react';
 import { api, assistantProviders, downloadProjectFile, supportsAssistantPdf, uploadWorkspaceFile, type AiProvider, type AssistantStatus } from './api';
 import ClockInput from './ClockInput';
+import DurationField, { formatDuration } from './DurationField';
+import WeeklyScheduleFields, { readWeeklySlots } from './WeeklyScheduleFields';
 import { parseClockMinutes } from './clock';
 import { timeLabel, weekdays } from './studyPlanning';
+import { durationMinutes } from './taskCalendar';
+import type { CalendarTime } from './api';
 
 type Message = { role: 'user' | 'assistant'; content: string };
 export type AssistantScope = { kind: 'course' | 'project'; id: string; title: string };
@@ -47,7 +51,9 @@ const interfaceLabels: Record<string, string> = {
   theme: 'Đổi giao diện', reminders: 'Đổi cài đặt nhắc hạn', open: 'Mở trang',
   password: 'Mở mục đổi mật khẩu', 'sign-out': 'Đăng xuất', 'clear-chat': 'Xóa lịch sử chat',
 };
-const hiddenDraftFields = new Set(['priority', 'status', 'prevStatus', 'isDone']);
+const hiddenDraftFields = new Set(['priority', 'status', 'prevStatus', 'isDone', 'tag', 'progress']);
+const durationTextFields = new Set(['estimate', 'estimatedTime']);
+const durationNumberFields = new Set(['durationMinutes', 'commuteMinutes']);
 
 function draftTitle(change: Change) {
   if (change.resourceKey === 'interface') return interfaceLabels[String(change.details.action)];
@@ -70,7 +76,8 @@ const labels: Record<string, string> = {
   date: 'Ngày', dueDate: 'Hạn chót', deadline: 'Hạn nộp', startDate: 'Ngày bắt đầu', endDate: 'Ngày kết thúc',
   start: 'Giờ bắt đầu', end: 'Giờ kết thúc', startTime: 'Giờ bắt đầu', endTime: 'Giờ kết thúc', weekday: 'Thứ',
   location: 'Địa điểm', room: 'Phòng', fixedSlot: 'Khung giờ', estimate: 'Thời lượng dự kiến',
-  category: 'Loại công việc', durationMinutes: 'Số phút', courseId: 'Môn học', taskId: 'Công việc',
+  category: 'Loại công việc', durationMinutes: 'Thời lượng', commuteMinutes: 'Thời gian nghỉ sau buổi học',
+  weeklySlots: 'Các buổi hằng tuần', courseId: 'Môn học', taskId: 'Công việc',
   blocks: 'Phiên làm việc', windows: 'Khung giờ rảnh', preference: 'Phản hồi', fullName: 'Họ tên', dob: 'Ngày sinh',
   avatarUrl: 'Ảnh đại diện', phone: 'Điện thoại', bio: 'Giới thiệu', note: 'Ghi chú', content: 'Nội dung',
   page: 'Trang', dark: 'Giao diện tối', enabled: 'Đã bật',
@@ -84,6 +91,7 @@ const labels: Record<string, string> = {
 function fieldValue(key: string, value: unknown): string {
   if (value === null || value === undefined) return 'Để trống';
   if (typeof value === 'boolean') return value ? 'Có' : 'Không';
+  if (durationNumberFields.has(key) && typeof value === 'number') return formatDuration(value);
   if ((key === 'start' || key === 'end') && typeof value === 'number') return timeLabel(value);
   if (key === 'endTime' && value === '24:00') return '00:00';
   if (key === 'weekday' && typeof value === 'number') return weekdays[value - 1] ?? String(value);
@@ -131,7 +139,7 @@ function DataDraftEditor({ change, disabled, onApply, onSkip, onTargetChange }: 
     for (const field of fields) {
       const raw = String(values.get(field.key) ?? '');
       const value = field.key === 'content' ? raw : raw.trim();
-      if (value) changes[field.key] = field.kind === 'number' ? Number(value) : value;
+      if (value) changes[field.key] = durationTextFields.has(field.key) ? `${value}m` : field.kind === 'number' ? Number(value) : value;
       else if (Object.hasOwn(change.details, field.key)) changes[field.key] = field.nullable || field.kind !== 'text' ? null : '';
     }
     if (creatingCourse && withSchedule) {
@@ -140,7 +148,7 @@ function DataDraftEditor({ change, disabled, onApply, onSkip, onTargetChange }: 
       changes.schedule = {
         ...schedule,
         weekday: number('weekday'), startTime: field('startTime'), endTime: field('endTime'),
-        room: field('room'),
+        room: field('room'), commuteMinutes: number('commuteMinutes'),
       };
     } else if (creatingCourse && schedule) changes.schedule = null;
     void onApply(changes);
@@ -154,6 +162,11 @@ function DataDraftEditor({ change, disabled, onApply, onSkip, onTargetChange }: 
       </div>)}</dl>}
       {fields.map((field) => {
         const value = String(field.value ?? change.details[field.key] ?? '');
+        if (durationTextFields.has(field.key) || durationNumberFields.has(field.key)) {
+          return <DurationField key={field.key} name={field.key} label={labels[field.key]}
+            minutes={durationTextFields.has(field.key) ? durationMinutes(value) || null : value === '' ? null : Number(value)}
+            min={field.min} max={field.max} required={field.required} />;
+        }
         const useDatePicker = field.kind === 'date' && value.length <= 10;
         const time = field.key === 'startTime' || field.key === 'endTime';
         const options = field.key === 'weekday' ? weekdays.map((_day, index) => String(index + 1)) : field.options;
@@ -187,6 +200,8 @@ function DataDraftEditor({ change, disabled, onApply, onSkip, onTargetChange }: 
           <label>Giờ bắt đầu<ClockInput name="schedule.startTime" required defaultValue={String(schedule?.startTime ?? '')} /></label>
           <label>Giờ kết thúc<ClockInput name="schedule.endTime" required endOfDay defaultValue={String(schedule?.endTime ?? '')} /></label>
           <label>Phòng<input name="schedule.room" maxLength={80} defaultValue={String(schedule?.room ?? '')} /></label>
+          <DurationField label="Thời gian nghỉ sau buổi học" name="schedule.commuteMinutes" min={0} max={1440}
+            minutes={typeof schedule?.commuteMinutes === 'number' ? schedule.commuteMinutes : null} />
         </fieldset>
       </>}
       <div className="assistant-actions">
@@ -207,13 +222,19 @@ function TaskDraftEditor({ change, disabled, onApply, onSkip }: DraftEditorProps
   const [scheduled, setScheduled] = useState(Boolean(slot) || details.category === 'employment');
   const [category, setCategory] = useState(String(details.category ?? 'personal'));
   const weekly = category === 'employment';
+  const proposedWeekly = details.weeklySlots as CalendarTime[] | null | undefined;
+  const singleSlot = slot?.date && slot.start !== undefined && slot.end !== undefined
+    ? { date: slot.date, start: slot.start, end: slot.end } : undefined;
+  // A single-slot proposal can change the first occurrence of an existing weekly schedule.
+  const weeklySlots = singleSlot && Object.hasOwn(change.details, 'fixedSlot')
+    ? [singleSlot, ...(proposedWeekly?.slice(1) ?? [])] : proposedWeekly ?? (singleSlot ? [singleSlot] : []);
   const [error, setError] = useState('');
   const show = (key: string) => change.operation === 'create' || Object.hasOwn(details, key);
   const apply = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     const data: Record<string, unknown> = {};
-    for (const key of ['title', 'estimate', 'category']) {
+    for (const key of ['title', 'category']) {
       const value = fields.get(key);
       if (typeof value === 'string') {
         const trimmed = value.trim();
@@ -221,14 +242,24 @@ function TaskDraftEditor({ change, disabled, onApply, onSkip }: DraftEditorProps
         if (trimmed || Object.hasOwn(details, key)) data[key] = trimmed || null;
       }
     }
+    const length = fields.get('estimate');
+    if (typeof length === 'string' && (length ? Number(length) : null) !== (durationMinutes(String(details.estimate ?? '')) || null)) {
+      data.estimate = length ? `${length}m` : null;
+    }
     const day = String(fields.get('date') ?? '');
-    if (scheduled) {
-      const start = parseClockMinutes(String(fields.get('start') ?? ''));
-      const end = parseClockMinutes(String(fields.get('end') ?? ''), true);
-      if (weekly && (!day || start === undefined || end === undefined)) {
-        setError('Lịch đi làm hằng tuần cần ngày bắt đầu và khung giờ.');
+    if (weekly) {
+      try {
+        const next = readWeeklySlots(fields);
+        if (!updating || JSON.stringify(next) !== JSON.stringify(weeklySlots) || Object.hasOwn(change.details, 'fixedSlot')) data.weeklySlots = next;
+        const rest = Number(fields.get('commuteMinutes') || 0);
+        if (rest !== Number(details.commuteMinutes ?? 0)) data.commuteMinutes = rest;
+      } catch (reason) {
+        if (reason instanceof Error) setError(reason.message);
         return;
       }
+    } else if (scheduled) {
+      const start = parseClockMinutes(String(fields.get('start') ?? ''));
+      const end = parseClockMinutes(String(fields.get('end') ?? ''), true);
       if ((start !== undefined && start > 1425) || (end !== undefined && end < 15) ||
           (start !== undefined && end !== undefined && end - start < 15)) {
         setError('Nhập giờ theo dạng HH:mm. Khung giờ cần dài ít nhất 15 phút.');
@@ -253,16 +284,21 @@ function TaskDraftEditor({ change, disabled, onApply, onSkip }: DraftEditorProps
       }}>
         <option value="personal">Việc cá nhân</option><option value="employment">Việc làm hằng tuần</option>
       </select></label>}
-      {(show('fixedSlot') || weekly) && <label className="assistant-slot-toggle">
-        <input type="checkbox" checked={scheduled} disabled={weekly} onChange={(event) => setScheduled(event.target.checked)} /> Đặt khung giờ
+      {!weekly && show('fixedSlot') && <label className="assistant-slot-toggle">
+        <input type="checkbox" checked={scheduled} onChange={(event) => setScheduled(event.target.checked)} /> Đặt khung giờ
       </label>}
-      <label>{weekly ? 'Ngày bắt đầu' : 'Ngày dự kiến'}<input type="date" name="date" defaultValue={initialDate} /></label>
-      {scheduled && <div className="assistant-slot-fields">
+      {weekly ? <>
+        <WeeklyScheduleFields from={initialDate} slots={weeklySlots} start={slot?.start} end={slot?.end} />
+        <DurationField label="Thời gian nghỉ sau mỗi buổi làm" name="commuteMinutes" min={0} max={1440}
+          minutes={typeof details.commuteMinutes === 'number' ? details.commuteMinutes : null} />
+      </> : <label>Ngày dự kiến<input type="date" name="date" defaultValue={initialDate} /></label>}
+      {!weekly && scheduled && <div className="assistant-slot-fields">
         <label>Giờ bắt đầu<ClockInput name="start" defaultValue={slot?.start === undefined ? '' : timeLabel(slot.start)} /></label>
         <label>Giờ kết thúc<ClockInput name="end" endOfDay defaultValue={slot?.end === undefined ? '' : timeLabel(slot.end)} /></label>
       </div>}
-      {scheduled && slot?.period && <p>Buổi {slot.period}</p>}
-      {!scheduled && show('estimate') && <label>Thời lượng dự kiến<input name="estimate" maxLength={24} defaultValue={String(details.estimate ?? '')} /></label>}
+      {!weekly && scheduled && slot?.period && <p>Buổi {slot.period}</p>}
+      {!weekly && !scheduled && show('estimate') && <DurationField label="Thời lượng dự kiến" name="estimate"
+        minutes={durationMinutes(String(details.estimate ?? '')) || null} />}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="assistant-actions">
         <button type="submit" className="primary-button">Áp dụng</button>

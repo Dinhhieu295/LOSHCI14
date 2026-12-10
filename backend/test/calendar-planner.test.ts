@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { CalendarPreferences } from '../src/application/models.js';
-import { calendarAllDayHours, calendarDefaultHours, calendarPlanningHours, calendarPolicy, calendarSleepTimes, planCalendar, suggestionDates } from '../src/application/services/calendar-planner.js';
+import { calendarAllDayHours, calendarDefaultHours, calendarPlanningHours, calendarPolicy, calendarRestAfter, calendarSleepTimes, planCalendar, suggestionDates } from '../src/application/services/calendar-planner.js';
 
 const today = '2030-01-07';
 const tomorrow = '2030-01-08';
@@ -83,20 +83,20 @@ test('moves can override survey weights once there is enough evidence, and disab
   assert.equal(calendarPolicy({ ...preferences, adaptive: false }, moves).periodOrder[0], 'morning');
 });
 
-test('daily totals include existing sessions and excess work is reported', () => {
+test('daily totals count fixed events and saved sessions only once when they overlap', () => {
   const stored = [{ taskId: 'existing', date: today, start: 420, end: 450 }];
   const work = [{ taskId: 'project-task', deadline: later, estimate: '180' }];
   const { blocks, remainingMinutes } = planCalendar(work, stored, [today, tomorrow], tomorrow, calendarDefaultHours,
     (date) => date === today ? [{ date, start: 405, end: 465 }] : [], now, calendarPolicy(preferences));
   assert.ok(blocks.every((block) => block.end - block.start <= 45));
-  assert.equal(blocks.filter((block) => block.date === today).reduce((sum, block) => sum + block.end - block.start, 0), 60);
+  assert.equal(blocks.filter((block) => block.date === today).reduce((sum, block) => sum + block.end - block.start, 0), 30);
   assert.equal(blocks.filter((block) => block.date === tomorrow).reduce((sum, block) => sum + block.end - block.start, 0), 90);
-  assert.equal(remainingMinutes, 30);
+  assert.equal(remainingMinutes, 60);
 });
 
 test('available time and the assignment deadline take precedence over the favored period', () => {
   const work = [{ taskId: 'assignment', assignment: true as const, deadline: today, deadlineMinute: 600, estimate: '60' }];
-  const policy = calendarPolicy({ ...preferences, periodOrder: ['evening', 'afternoon', 'morning'] });
+  const policy = calendarPolicy({ ...preferences, dailyMinutes: 180, periodOrder: ['evening', 'afternoon', 'morning'] });
   const result = planCalendar(work, [], [today, tomorrow], tomorrow, calendarDefaultHours,
     (date) => [{ date, start: 420, end: 555 }], now, policy);
   assert.deepEqual(result.blocks, [{ date: today, start: 555, end: 600, taskId: 'assignment', assignment: true }]);
@@ -105,7 +105,7 @@ test('available time and the assignment deadline take precedence over the favore
 
 test('uses the second-ranked period when the first is unavailable', () => {
   const work = [{ taskId: 'task', deadline: today, estimate: '30' }];
-  const policy = calendarPolicy({ ...preferences, periodOrder: ['evening', 'afternoon', 'morning'] });
+  const policy = calendarPolicy({ ...preferences, dailyMinutes: 390, periodOrder: ['evening', 'afternoon', 'morning'] });
   const result = planCalendar(work, [], [today], today, calendarDefaultHours,
     (date) => [{ date, start: 1080, end: 1440 }], now, policy);
   assert.equal(result.blocks[0]?.start, 720);
@@ -119,13 +119,15 @@ test('accepts custom minute counts and fills a 95-minute budget with sessions of
   assert.deepEqual(result.blocks.map(({ start, end }) => end - start), [25, 25, 25, 20]);
 });
 
-test('an urgent assignment can use extra hours before its deadline while preserving breaks and busy times', () => {
+test('an urgent assignment cannot exceed the daily total before its deadline', () => {
   const work = [{ taskId: 'assignment', assignment: true as const, deadline: tomorrow, deadlineMinute: 540, estimate: '240' }];
-  const policy = calendarPolicy({ ...preferences, periodOrder: ['evening', 'afternoon', 'morning'], dailyMinutes: 60, sessionMinutes: 45 });
+  const policy = calendarPolicy({ ...preferences, periodOrder: ['evening', 'afternoon', 'morning'], dailyMinutes: 180, sessionMinutes: 45 });
   const result = planCalendar(work, [], [today, tomorrow], tomorrow, calendarDefaultHours,
     (date) => [{ date, start: 600, end: 720 }], now, policy);
-  assert.equal(result.remainingMinutes, 0);
-  assert.ok(result.blocks.filter((block) => block.date === today).reduce((sum, block) => sum + block.end - block.start, 0) > 60);
+  assert.equal(result.remainingMinutes, 120);
+  for (const date of [today, tomorrow]) {
+    assert.equal(result.blocks.filter((block) => block.date === date).reduce((sum, block) => sum + block.end - block.start, 0), 60);
+  }
   assert.ok(result.blocks.every(({ date, end, start }) => (date === today || end <= 540) &&
     (end <= 600 || start >= 720) && end - start <= 45));
   const chronological = result.blocks.toSorted((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
@@ -187,7 +189,7 @@ test('respects overnight sleep and different weekend wake times', () => {
   assert.equal(weekend.blocks[0]?.start, 600);
 });
 
-test('an urgent deadline can increase working time but cannot use daytime sleep', () => {
+test('an urgent deadline cannot use daytime sleep', () => {
   const policy = calendarPolicy({ ...preferences, sleep: { weekday: { bedtime: '08:00', wakeTime: '15:00' } } });
   const work = [{ taskId: 'urgent', deadline: today, deadlineMinute: 840, estimate: '60' }];
   const nights = [{ weekday: 1, start: '08:00', end: '14:00' }];
@@ -206,6 +208,31 @@ test('the selected break applies across midnight for suggested and saved session
   assert.equal(result.blocks[1]?.start, 30);
   const saved = planCalendar([secondWork], [result.blocks[0]!], [tomorrow], tomorrow, windows, () => [], now, policy);
   assert.equal(saved.blocks[0]?.start, 30);
+});
+
+test('a two-hour rest follows the fixed shift across midnight and does not spend the next day budget', () => {
+  const shift = { date: today, start: 1320, end: 1380 };
+  const rest = calendarRestAfter(shift, 120).map((slot) => ({ ...slot, rest: true as const }));
+  assert.deepEqual(rest.map(({ date, start, end }) => [date, start, end]), [[today, 1380, 1440], [tomorrow, 0, 60]]);
+  const work = [{ taskId: 'before', deadline: today, estimate: '60' }, { taskId: 'after', deadline: tomorrow, estimate: '60' }];
+  const hours = [{ weekday: 1, start: '20:00', end: '24:00' }, { weekday: 2, start: '00:00', end: '03:00' }];
+  const result = planCalendar(work, [], [today, tomorrow], tomorrow, hours, (date) =>
+    [shift, ...rest].filter((slot) => slot.date === date), now,
+  calendarPolicy({ ...preferences, dailyMinutes: 120, sessionMinutes: 60 }));
+  const [before, after] = result.blocks;
+  assert.equal(before?.taskId, 'before');
+  assert.ok(before!.end <= shift.start);
+  assert.deepEqual(after, { taskId: 'after', date: tomorrow, start: 60, end: 120 });
+  assert.equal(result.remainingMinutes, 0);
+});
+
+test('a session can use a short gap and never exceeds the daily limit even with older preferences', () => {
+  const policy = calendarPolicy({ ...preferences, dailyMinutes: 30, sessionMinutes: 60 });
+  const work = [{ taskId: 'short', deadline: today, estimate: '25' }];
+  const result = planCalendar(work, [], [today], today, [{ weekday: 1, start: '08:00', end: '08:25' }], () => [], now, policy);
+  assert.equal(policy.sessionMinutes, 30);
+  assert.equal(result.remainingMinutes, 0);
+  assert.equal(result.blocks[0]!.end - result.blocks[0]!.start, 25);
 });
 
 test('sleep ranges protect the latest wake and earliest bedtime with optional buffers', () => {
@@ -230,7 +257,7 @@ test('moves flexible work off a heavy day while keeping it before its deadline',
 test('keeps a gap after a long fixed block even when the deadline is urgent', () => {
   const work = [{ taskId: 'urgent', deadline: today, deadlineMinute: 810, estimate: '60' }];
   const result = planCalendar(work, [], [today], today, calendarDefaultHours,
-    (date) => [{ date, start: 420, end: 720 }], now);
+    (date) => [{ date, start: 420, end: 720 }], now, calendarPolicy({ ...preferences, dailyMinutes: 360, sessionMinutes: 90 }));
   assert.deepEqual(result.blocks, [{ date: today, start: 750, end: 810, taskId: 'urgent' }]);
 });
 
@@ -254,7 +281,7 @@ test('an early-morning preference starts after waking for a user who sleeps afte
 });
 
 test('starts inside the chosen focus hours and uses the fallback when those hours are busy', () => {
-  const profile: CalendarPreferences = { ...preferences, adaptive: false,
+  const profile: CalendarPreferences = { ...preferences, dailyMinutes: 225, adaptive: false,
     focusHours: { preferred: { start: '19:15', end: '21:00' }, fallback: { start: '14:45', end: '16:00' } } };
   const work = [{ taskId: 'task', deadline: today, estimate: '45' }];
   const free = planCalendar(work, [], [today], today, calendarPlanningHours(profile), () => [], now, calendarPolicy(profile));
@@ -280,7 +307,7 @@ test('a focus window over midnight adds both sides to default availability while
 
 test('uses a quiet Sunday afternoon instead of sitting a session right after an early appointment', () => {
   const sunday = '2030-01-13';
-  const profile: CalendarPreferences = { ...preferences, sessionMinutes: 90, adaptive: false,
+  const profile: CalendarPreferences = { ...preferences, dailyMinutes: 210, sessionMinutes: 90, adaptive: false,
     focusHours: { preferred: { start: '08:00', end: '10:00' } } };
   const work = [{ taskId: 'assignment', assignment: true as const, deadline: sunday, estimate: '90' }];
   const result = planCalendar(work, [], [sunday], sunday, calendarPlanningHours(profile),
@@ -291,14 +318,14 @@ test('uses a quiet Sunday afternoon instead of sitting a session right after an 
 test('keeps a half-hour after a short fixed appointment when a full session still fits before the deadline', () => {
   const work = [{ taskId: 'task', deadline: today, deadlineMinute: 600, estimate: '90' }];
   const result = planCalendar(work, [], [today], today, calendarDefaultHours,
-    (date) => [{ date, start: 360, end: 480 }], now);
+    (date) => [{ date, start: 360, end: 480 }], now, calendarPolicy({ ...preferences, dailyMinutes: 210, sessionMinutes: 90 }));
   assert.deepEqual(result.blocks, [{ date: today, start: 510, end: 600, taskId: 'task' }]);
 });
 
 test('allows the only feasible session near a short appointment when preserving the gap would miss the deadline', () => {
   const work = [{ taskId: 'task', deadline: today, deadlineMinute: 570, estimate: '90' }];
   const result = planCalendar(work, [], [today], today, calendarDefaultHours,
-    (date) => [{ date, start: 360, end: 480 }], now);
+    (date) => [{ date, start: 360, end: 480 }], now, calendarPolicy({ ...preferences, dailyMinutes: 210, sessionMinutes: 90 }));
   assert.deepEqual(result.blocks, [{ date: today, start: 480, end: 570, taskId: 'task' }]);
   assert.equal(result.remainingMinutes, 0);
 });
@@ -336,7 +363,7 @@ test('starts in the evening ahead of the morning continuation of the same overni
 });
 
 test('tries the explicit afternoon fallback before the daytime tail of a preferred overnight window', () => {
-  const profile: CalendarPreferences = { ...preferences, adaptive: false, sessionMinutes: 90,
+  const profile: CalendarPreferences = { ...preferences, adaptive: false, dailyMinutes: 330, sessionMinutes: 90,
     sleep: { weekday: { bedtime: '00:00', wakeTime: '06:00' }, afterWakeMinutes: 30, beforeSleepMinutes: 30 },
     focusHours: { preferred: { start: '20:00', end: '12:00' }, fallback: { start: '14:00', end: '17:00' } } };
   const work = [{ taskId: 'assignment', deadline: today, estimate: '90' }];
@@ -355,7 +382,7 @@ test('keeps an actual after-midnight preference ahead of its afternoon fallback'
 });
 
 test('uses room left in the afternoon fallback before an unpreferred early morning', () => {
-  const profile: CalendarPreferences = { ...preferences, adaptive: false, dailyMinutes: 300, sessionMinutes: 90, breakMinutes: 30,
+  const profile: CalendarPreferences = { ...preferences, adaptive: false, dailyMinutes: 360, sessionMinutes: 90, breakMinutes: 30,
     sleep: { weekday: { bedtime: '00:00', wakeTime: '06:00' }, afterWakeMinutes: 30, beforeSleepMinutes: 30 },
     focusHours: { preferred: { start: '20:00', end: '12:00' }, fallback: { start: '14:00', end: '17:00' } } };
   const stored = [{ date: today, start: 840, end: 930, taskId: 'existing' }, { date: today, start: 1200, end: 1290, taskId: 'existing' }];

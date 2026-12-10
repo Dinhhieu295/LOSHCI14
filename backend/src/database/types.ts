@@ -54,6 +54,7 @@ export interface TasksTable {
   fixed_end_minute: number | null;
   commute_minutes: Generated<number>;
   planned_slot_json: string | null;
+  weekly_slots_json: string | null;
   title: string;
   priority: string;
   subtasks_done: number;

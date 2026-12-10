@@ -15,7 +15,7 @@ const interval = {
 const validLength = ({ start, end }: { start: number; end: number }) => end - start >= 15;
 export const calendarTimeFields = z.object(interval);
 export const calendarTimeSchema = calendarTimeFields.refine(validLength);
-export const commuteMinutesSchema = z.number().int().min(0).max(120).optional();
+export const commuteMinutesSchema = z.number().int().min(0).max(1440).optional();
 const blockSchema = z.object({ ...interval, taskId: z.uuid(), assignment: z.literal(true).optional() }).refine(validLength);
 export const calendarBlocksSchema = z.object({ blocks: z.array(blockSchema).min(1).max(100) });
 const timeZone = z.string().min(1).max(100).optional();
@@ -36,8 +36,8 @@ const sleepSchedule = z.strictObject({
 const focusWindow = z.strictObject({ start: time, end: time })
   .refine(({ start, end }) => start !== end, { path: ['end'], message: 'Giờ bắt đầu và kết thúc phải khác nhau.' });
 const preferencesFields = {
-  dailyMinutes: z.number().int().min(30).max(360),
-  sessionMinutes: z.number().int().min(15).max(90),
+  dailyMinutes: z.number().int().min(30).max(1440),
+  sessionMinutes: z.number().int().min(15).max(1440),
   adaptive: z.boolean(),
   sleep: sleepSchedule.nullable().optional(),
   breakMinutes: z.number().int().min(0).max(60).optional(),

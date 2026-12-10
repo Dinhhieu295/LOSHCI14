@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto';
 import type { Transaction } from 'kysely';
 import { parseTimeRange } from '../../application/clock.js';
 import { ApplicationError } from '../../application/errors.js';
-import { calendarClock, calendarPeriod, calendarPlanningHours, calendarPolicy, calendarSleepTimes, calendarWeekday as weekday,
+import { calendarClock, calendarOccupiedMinutes, calendarPeriod, calendarPlanningHours, calendarPolicy, calendarRestAfter, calendarSleepTimes, calendarWeekday as weekday,
   calendarWithBreak, clockMinutes as time, planCalendar, shiftCalendarDate, suggestionDates,
-  type CalendarWork } from '../../application/services/calendar-planner.js';
+  type CalendarBusySlot, type CalendarWork } from '../../application/services/calendar-planner.js';
 import { db } from '../../database/index.js';
 import type { Database } from '../../database/types.js';
 
@@ -35,23 +35,24 @@ function openAssignments(trx: Transaction<Database>, userId: string) {
 }
 
 type RepeatingTime = CalendarTime & { weekly?: boolean };
-type BusyTime = RepeatingTime & { title: string; workBlock?: true };
+type BusyTime = RepeatingTime & CalendarBusySlot & { title: string; workBlock?: true };
 
-function withCommute(slot: BusyTime, minutes: number): BusyTime[] {
-  if (!minutes) return [slot];
-  const [extended, ...overnight] = calendarWithBreak(slot, minutes);
-  const parts = [{ date: slot.date, start: extended!.start, end: slot.start },
-    { date: slot.date, start: slot.end, end: extended!.end }, ...overnight];
-  return [slot, ...parts.filter(({ start, end }) => start < end).map((part) => ({
-    ...part, weekly: slot.weekly, title: `giờ di chuyển quanh ${slot.title}`,
+function withRest(slot: BusyTime, minutes: number): BusyTime[] {
+  return [slot, ...calendarRestAfter(slot, minutes).map((part) => ({
+    ...part, weekly: slot.weekly, rest: true as const, title: `giờ nghỉ sau ${slot.title}`,
   }))];
+}
+
+export function storedFixedSlots(fixedSlot: CalendarTime | null, weeklySlotsJson: string | null): CalendarTime[] {
+  if (weeklySlotsJson) return JSON.parse(weeklySlotsJson);
+  return fixedSlot ? [fixedSlot] : [];
 }
 
 type BusyTimeOptions = {
   ignoredBlockId?: string;
   ignoredFixedTaskId?: string;
   weekly?: boolean;
-  includeCommute?: boolean;
+  includeRest?: boolean;
 };
 
 function overlapping(left: RepeatingTime, right: RepeatingTime) {
@@ -73,12 +74,12 @@ export async function lockCalendar(trx: Transaction<Database>, userId: string) {
 
 async function calendarBusyTimes(
   trx: Transaction<Database>, userId: string, dates: string[],
-  { ignoredBlockId, ignoredFixedTaskId, weekly = false, includeCommute = false }: BusyTimeOptions = {},
+  { ignoredBlockId, ignoredFixedTaskId, weekly = false, includeRest = false }: BusyTimeOptions = {},
 ): Promise<BusyTime[]> {
   const firstDate = dates[0];
   if (!firstDate) return [];
-  const sessionDates = includeCommute
-    ? [...new Set(dates.flatMap((date) => [shiftCalendarDate(date, -1), date, shiftCalendarDate(date, 1)]))]
+  const sessionDates = includeRest
+    ? [...new Set(dates.flatMap((date) => [shiftCalendarDate(date, -1), date]))]
     : dates;
   const weekdays = [...new Set(sessionDates.map(weekday))];
   const existing = await trx.selectFrom('task_schedule_blocks').select(blockColumns)
@@ -92,7 +93,8 @@ async function calendarBusyTimes(
     .where('user_id', '=', userId).where((eb) => weekly
       ? eb('schedule_date', '>=', firstDate) : eb('schedule_date', 'in', dates)).execute();
   const fixedTasks = await trx.selectFrom('tasks').select([
-    'id', 'title', 'category', 'is_done', 'status', 'commute_minutes', 'fixed_date as date', 'fixed_start_minute as start', 'fixed_end_minute as end',
+    'id', 'title', 'category', 'is_done', 'status', 'commute_minutes', 'weekly_slots_json',
+    'fixed_date as date', 'fixed_start_minute as start', 'fixed_end_minute as end',
   ]).where('personal_user_id', '=', userId).where('fixed_date', 'is not', null).where((eb) => eb.or([
     eb('category', '=', 'employment'),
     weekly ? eb('fixed_date', '>=', firstDate) : eb('fixed_date', 'in', dates),
@@ -105,12 +107,13 @@ async function calendarBusyTimes(
       const recurring = item.category === 'employment';
       if (item.id === ignoredFixedTaskId || !item.date || item.start === null || item.end === null ||
         (recurring && (item.is_done || item.status === 'done'))) return [];
-      return withCommute({ date: item.date, start: item.start, end: item.end, weekly: recurring,
-        title: `${recurring ? 'ca làm' : 'việc cố định'} ${item.title}` }, includeCommute && recurring ? item.commute_minutes : 0);
+      const slots = storedFixedSlots({ date: item.date, start: item.start, end: item.end }, item.weekly_slots_json);
+      return slots.flatMap((slot) => withRest({ ...slot, weekly: recurring,
+        title: `${recurring ? 'ca làm' : 'việc cố định'} ${item.title}` }, includeRest && recurring ? item.commute_minutes : 0));
     }),
     ...sessionDates.flatMap((date) => sessions.filter((session) => session.weekday === weekday(date))
-      .flatMap((session) => withCommute({ date, start: time(session.start_time), end: time(session.end_time),
-        title: `lịch học ${session.name}` }, includeCommute ? session.commute_minutes : 0))),
+      .flatMap((session) => withRest({ date, start: time(session.start_time), end: time(session.end_time),
+        title: `lịch học ${session.name}` }, includeRest ? session.commute_minutes : 0))),
     ...events.flatMap((event) => {
       const range = personalTime(event.schedule_date, event.time);
       return range ? [{ ...range, title: `sự kiện ${event.title}` }] : [];
@@ -121,15 +124,26 @@ async function calendarBusyTimes(
 export async function assertCalendarAvailable(
   trx: Transaction<Database>, userId: string, blocks: CalendarTime[],
   options: BusyTimeOptions = {},
+  limits?: { dailyMinutes: number; sessionMinutes: number },
 ) {
   const dates = [...new Set(blocks.map((block) => block.date))].sort();
   const busy = await calendarBusyTimes(trx, userId, dates, options);
   for (const block of blocks) {
+    if (limits && block.end - block.start > limits.sessionMinutes) {
+      throw new ApplicationError('CALENDAR_LIMIT', 'Phiên này vượt thời lượng tối đa mỗi phiên trong Thói quen xếp lịch.');
+    }
     const conflict = busy.find((item) => overlapping(item, { ...block, weekly: options.weekly }));
     if (conflict) {
       throw new ApplicationError('CALENDAR_CONFLICT', `Khung giờ này trùng với ${conflict.title}. Hãy chọn giờ khác.`);
     }
-    busy.push({ ...block, weekly: options.weekly, title: 'phiên làm việc khác trong đề xuất' });
+    const next = { ...block, weekly: options.weekly, title: 'phiên làm việc khác trong đề xuất' };
+    if (limits) {
+      const occupied = busy.filter((item) => overlapping(item, { date: block.date, start: 0, end: 1440 }));
+      if (calendarOccupiedMinutes([...occupied, next]) > limits.dailyMinutes) {
+        throw new ApplicationError('CALENDAR_LIMIT', 'Phiên này vượt tổng thời gian mỗi ngày trong Thói quen xếp lịch.');
+      }
+    }
+    busy.push(next);
   }
 }
 
@@ -160,7 +174,7 @@ export class TaskCalendarRepository {
   async freeSlots(userId: string, date: string, windows: CalendarTime[], duration: number) {
     const busy = await db.transaction().execute(async (trx) => {
       const dates = [-1, 0, 1].map((offset) => shiftCalendarDate(date, offset));
-      const [busyTimes, preferences] = await Promise.all([calendarBusyTimes(trx, userId, dates, { includeCommute: true }), this.preferences(userId, trx)]);
+      const [busyTimes, preferences] = await Promise.all([calendarBusyTimes(trx, userId, dates, { includeRest: true }), this.preferences(userId, trx)]);
       const breakMinutes = preferences?.breakMinutes ?? 15;
       return [...calendarSleepTimes(date, preferences?.sleep),
         ...busyTimes.flatMap((slot) => slot.workBlock ? calendarWithBreak(slot, breakMinutes) : [slot])];
@@ -225,7 +239,7 @@ export class TaskCalendarRepository {
         }),
       ];
       const { dates, defaultEnd } = suggestionDates(work, from, now.date);
-      const busy = await calendarBusyTimes(trx, userId, dates, { includeCommute: true });
+      const busy = await calendarBusyTimes(trx, userId, dates, { includeRest: true });
       const windows: AvailabilityWindow[] = settings ? JSON.parse(settings.windows_json) : calendarPlanningHours(preferences);
       const recentMoves = preferences?.adaptive ? stored.filter((row) => row.adapted_at)
         .sort((a, b) => b.adapted_at!.localeCompare(a.adapted_at!) || a.id.localeCompare(b.id)).slice(0, 12).map(({ start }) => start) : [];
@@ -324,6 +338,7 @@ export class TaskCalendarRepository {
       throw new ApplicationError('TASK_NOT_FOUND', 'Chỉ xếp giờ cho công việc linh hoạt và bài tập chưa hoàn thành trong tài khoản.');
     }
 
-    await assertCalendarAvailable(trx, userId, blocks, { ignoredBlockId: ignoredId, includeCommute: true });
+    const { dailyMinutes, sessionMinutes } = calendarPolicy(await this.preferences(userId, trx));
+    await assertCalendarAvailable(trx, userId, blocks, { ignoredBlockId: ignoredId, includeRest: true }, { dailyMinutes, sessionMinutes });
   }
 }
