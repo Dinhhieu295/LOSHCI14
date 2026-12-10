@@ -2,7 +2,7 @@
 
 LifeOS là ứng dụng tiếng Việt giúp sinh viên quản lý việc học, dự án và lịch cá nhân. Mỗi tài khoản có dữ liệu riêng. Trang **Tổng quan** gom các hạn chót và lịch thi. Trợ lý chuyển yêu cầu tiếng Việt thành câu trả lời ngắn hoặc thẻ đề xuất để người dùng kiểm tra và xác nhận.
 
-[Mở LifeOS trên Render](https://loshci14.onrender.com/) · [Chạy dự án](#chạy-nhanh-bằng-docker) · [Luồng xử lý](#kiến-trúc-và-luồng-dữ-liệu) · [Tích hợp Telegram dự kiến](#tích-hợp-telegram-dự-kiến)
+[Mở LifeOS trên Render](https://loshci14.onrender.com/) · [Chạy dự án](#chạy-nhanh-bằng-docker) · [Luồng xử lý](#kiến-trúc-và-luồng-dữ-liệu) · [Tích hợp Telegram](#tích-hợp-telegram)
 
 ## Tính năng
 
@@ -204,44 +204,21 @@ Ví dụ, “Thêm lịch đi ăn sinh nhật bạn vào tối ngày kia” mở
 
 Tệp đính kèm lưu trong không gian làm việc có giới hạn 10 MB mỗi tệp. Trong chat, tệp gửi cho model để phân tích có giới hạn 6 MB và định dạng hỗ trợ tùy nhà cung cấp. Nội dung liên quan tới yêu cầu, gồm tệp nếu có, có thể được gửi tới nhà cung cấp đã chọn.
 
-## Tích hợp Telegram dự kiến
+## Tích hợp Telegram
 
-Telegram hiện ở giai đoạn thiết kế. Bản này cung cấp giao diện web và API để tái sử dụng. Bot dự kiến là một giao diện bổ sung cho cùng tài khoản LifeOS, dùng các quy tắc xếp lịch và xác nhận thao tác hiện có.
+Mở **Cài đặt → Thông báo Telegram → Kết nối với Bot Telegram** rồi bấm **Start** trong chat riêng. Mã liên kết dùng một lần và hết hạn sau 10 phút. Sau khi liên kết, bạn có thể chọn loại thông báo và gửi thử ngay trên web.
 
-```mermaid
-sequenceDiagram
-    actor User as Người dùng
-    participant Bot as Bot Telegram
-    participant App as Backend LifeOS
-    participant DB as PostgreSQL
-    User->>Bot: Thêm lịch đi ăn sinh nhật bạn
-    Bot->>App: Chuyển câu lệnh với danh tính đã liên kết
-    App-->>Bot: Đề xuất và các ô có thể sửa
-    Bot-->>User: Hiển thị thẻ và nút thao tác
-    User->>Bot: Bấm Áp dụng
-    Bot->>App: Kiểm tra chủ thẻ và xác nhận
-    App->>DB: Lưu công việc
-    App-->>Bot: Trả kết quả lưu công việc
-    Bot-->>User: Báo kết quả
-```
+- Bot gửi bản tin sáng, cảnh báo việc gấp, nhắc trước lịch 30 phút và tổng kết buổi tối theo múi giờ và giờ ngủ đã cấu hình.
+- Gõ `/today`, `/urgent` hoặc `/evening` để xem ngay. Các nút trong bản tin có thể đánh dấu hoàn thành hoặc xếp lại phiên bằng bộ xếp lịch LifeOS. Trợ lý nhập lệnh bằng ngôn ngữ tự nhiên hiện dùng trên web.
+- [Dịch vụ Telegram](backend/src/telegram/service.ts) chạy trong backend. PostgreSQL lưu liên kết tài khoản, dấu gửi thông báo và mã cho các nút thao tác.
 
-### Phạm vi bản đầu tiên
+### Cấu hình bot
 
-1. **Liên kết tài khoản.** Người dùng đăng nhập LifeOS trên web, tạo mã dùng một lần rồi gửi mã cho bot trong chat riêng. Backend kiểm tra hạn dùng, tiêu thụ mã và lưu liên kết giữa Telegram `from.id` và tài khoản LifeOS. Có thể thu hồi liên kết từ LifeOS. Bot sử dụng mã liên kết thay cho thông tin đăng nhập.
-2. **Bắt đầu từ truy vấn đơn giản.** `/start` hướng dẫn liên kết và `/today` liệt kê các buổi học và hạn chót trong ngày. Bot gửi câu ngắn và liên kết mở chi tiết trên LifeOS. Ngày tương đối lấy theo múi giờ đã chọn cho tài khoản hoặc kênh bot.
-3. **Chuyển tin nhắn thành đề xuất.** Tin nhắn tiếng Việt đi qua cùng logic Trợ lý. Bot đọc danh sách `changes` và gắn nút **Áp dụng**, **Sửa** và **Bỏ qua**. Với thẻ có nhiều ô hoặc có tệp, nút **Sửa** có thể dẫn tới màn hình web dành cho thẻ sau khi hỗ trợ mở thẻ giữa hai kênh.
-4. **Xác nhận theo đúng người gửi.** Mỗi nút gửi một mã tham chiếu ngắn trong `callback_data`. Backend tra mã, kiểm tra chủ tài khoản và trạng thái thẻ rồi gọi cùng thao tác nghiệp vụ. Khi người dùng bấm hai lần hoặc Telegram gửi lại update, backend trả kết quả của lần áp dụng trước. Thẻ hết hạn cần được tạo lại. [Nút bấm Telegram](https://core.telegram.org/bots/api#inlinekeyboardbutton)
+1. Tạo bot qua BotFather và đặt `TELEGRAM_BOT_TOKEN` trong môi trường backend. `TELEGRAM_BOT_USERNAME` là tùy chọn. Đặt `PUBLIC_APP_URL` thành địa chỉ web LifeOS để bot hiện nút mở web. [Tài liệu tạo bot](https://core.telegram.org/bots/features#botfather)
+2. Khi chạy trên máy, bật `TELEGRAM_POLLING=true` và dùng bot chưa đăng ký webhook. Khi triển khai, đặt `TELEGRAM_POLLING=false`, đặt `TELEGRAM_WEBHOOK_SECRET` ở backend rồi đăng ký `setWebhook` tới đường dẫn `/api/telegram/webhook` trên API HTTPS. Dùng cùng giá trị cho `secret_token` trong lệnh đăng ký. [Telegram Bot API](https://core.telegram.org/bots/api#setwebhook)
+3. Kiểm tra **Gửi thử** trong Cài đặt và gõ `/today` trên Telegram để kiểm tra cả hai chiều.
 
-### Nơi đặt mã và cách chạy bot
-
-- Thêm adapter Telegram ở backend để nhận `message` và `callback_query`. Khi phát triển, dùng `getUpdates`. Khi triển khai, dùng webhook HTTPS và xác thực header `X-Telegram-Bot-Api-Secret-Token` bằng secret đã đăng ký. Ghi nhận `update_id` trước khi xử lý để tránh làm trùng. Với lượt cần đợi model, lưu update vào hàng đợi rồi trả HTTP `2xx` và gửi phản hồi sau. [Telegram Bot API](https://core.telegram.org/bots/api#getting-updates)
-- Giữ `TELEGRAM_BOT_TOKEN` và `TELEGRAM_WEBHOOK_SECRET` trong môi trường backend khi triển khai tích hợp. Đây là tên biến dự kiến. Đăng ký bot với BotFather và chỉ gửi nội dung cần hiển thị trong chat riêng. [Tài liệu tạo bot](https://core.telegram.org/bots/features#botfather)
-- Tách logic nhận diện ý định và vòng đời đề xuất từ [assistant router](backend/src/assistant/router.ts) thành phần dùng chung cho web và bot. Route web vẫn xác thực bearer token. Adapter Telegram xác thực qua liên kết tài khoản. Cả hai gọi chung [các thao tác LifeOS](backend/src/assistant/actions.ts) và tầng nghiệp vụ.
-- Nếu bot chạy khác tiến trình hoặc cần tiếp tục sửa thẻ trên web, lưu thông tin cần thiết để dựng và áp dụng đề xuất trong PostgreSQL. Đề xuất hiện gắn với `sessionId` của phiên web và chứa hàm xử lý trong bộ nhớ. Khi dùng chung nhiều kênh, cần lưu thao tác, mục đích, dữ liệu và trạng thái, rồi dựng lại thao tác từ danh mục phía backend.
-
-Nếu bổ sung nhắc hạn chủ động qua Telegram, đặt lịch kiểm tra ở backend theo múi giờ và tùy chọn của từng tài khoản. Lưu dấu đã gửi cùng hạn chót để việc chạy lại lịch kiểm tra vẫn chỉ gửi một lần.
-
-Kiểm thử luồng Telegram dự kiến bằng hai tài khoản LifeOS. Xác nhận rằng mỗi tài khoản chỉ thấy dữ liệu của mình, thẻ cho phép bổ sung thông tin trước khi lưu, nút **Bỏ qua** hủy đề xuất, và **Áp dụng** chỉ ghi một lần dù bấm lại. Sau khi áp dụng từ bot, mở web để kiểm tra công việc đã xuất hiện.
+Lịch gửi chủ động chạy trong tiến trình backend. Dịch vụ Render Free có thể ngủ sau 15 phút không có truy cập, nên bản tin tự động có thể lỡ khung gửi. [Render Free](https://render.com/docs/free#spinning-down-on-idle)
 
 ## Triển khai trên Render
 

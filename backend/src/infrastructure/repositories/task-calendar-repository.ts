@@ -5,7 +5,7 @@ import { parseTimeRange } from '../../application/clock.js';
 import { ApplicationError } from '../../application/errors.js';
 import { calendarClock, calendarOccupiedMinutes, calendarPeriod, calendarPlanningHours, calendarPolicy, calendarRestAfter, calendarSleepTimes, calendarWeekday as weekday,
   calendarWithBreak, clockMinutes as time, planCalendar, shiftCalendarDate, suggestionDates,
-  type CalendarBusySlot, type CalendarWork } from '../../application/services/calendar-planner.js';
+  type CalendarBusySlot, type CalendarClock, type CalendarWork } from '../../application/services/calendar-planner.js';
 import { db } from '../../database/index.js';
 import type { Database } from '../../database/types.js';
 
@@ -147,6 +147,14 @@ export async function assertCalendarAvailable(
   }
 }
 
+async function planCalendarForUser(trx: Transaction<Database>, userId: string, work: CalendarWork[], stored: StoredBlock[],
+  windows: AvailabilityWindow[], now: CalendarClock, policy: ReturnType<typeof calendarPolicy>, from?: string) {
+  const { dates, defaultEnd } = suggestionDates(work, from, now.date);
+  const busy = await calendarBusyTimes(trx, userId, dates, { includeRest: true });
+  return planCalendar(work, stored.map(publicBlock), dates, defaultEnd, windows, (date) =>
+    busy.filter((item) => !item.workBlock && overlapping(item, { date, start: 0, end: 1440 })), now, policy);
+}
+
 export class TaskCalendarRepository {
   async preferences(userId: string, connection: typeof db | Transaction<Database> = db): Promise<CalendarPreferences | null> {
     const record = await connection.selectFrom('calendar_preferences').select(preferenceColumns)
@@ -238,14 +246,11 @@ export class TaskCalendarRepository {
             deadline: deadline?.date ?? item.deadline, deadlineMinute: deadline?.minute };
         }),
       ];
-      const { dates, defaultEnd } = suggestionDates(work, from, now.date);
-      const busy = await calendarBusyTimes(trx, userId, dates, { includeRest: true });
       const windows: AvailabilityWindow[] = settings ? JSON.parse(settings.windows_json) : calendarPlanningHours(preferences);
       const recentMoves = preferences?.adaptive ? stored.filter((row) => row.adapted_at)
         .sort((a, b) => b.adapted_at!.localeCompare(a.adapted_at!) || a.id.localeCompare(b.id)).slice(0, 12).map(({ start }) => start) : [];
       const policy = calendarPolicy(preferences, recentMoves);
-      const result = planCalendar(work, stored.map(({ adapted_at: _adapted, ...row }) => publicBlock(row)), dates, defaultEnd, windows, (date) =>
-        busy.filter((item) => !item.workBlock && overlapping(item, { date, start: 0, end: 1440 })), now, policy);
+      const result = await planCalendarForUser(trx, userId, work, stored.map(({ adapted_at: _adapted, ...row }) => row), windows, now, policy, from);
       const { dailyMinutes, sessionMinutes, periodOrder, adapted, breakMinutes } = policy;
       return { ...result, dailyMinutes,
         personalization: preferences ? { dailyMinutes, sessionMinutes, breakMinutes, periodOrder, preferredPeriod: periodOrder[0] ?? null, adapted } : null };
@@ -260,13 +265,49 @@ export class TaskCalendarRepository {
     return db.transaction().execute(async (trx) => {
       await lockCalendar(trx, userId);
       await this.validate(trx, userId, blocks);
-      const created = await trx.insertInto('task_schedule_blocks').values(blocks.map((block) => ({
-        id: randomUUID(), user_id: userId, task_id: block.assignment ? null : block.taskId,
-        assignment_id: block.assignment ? block.taskId : null,
-        scheduled_date: block.date, start_minute: block.start, end_minute: block.end,
-      }))).returning(blockColumns).execute();
-      return created.map(publicBlock);
+      return this.insertBlocks(trx, userId, blocks);
     });
+  }
+
+  reschedule(userId: string, blockIds: string[], from: string, timeZone?: string) {
+    const now = calendarClock(timeZone);
+    const start = from > now.date ? from : now.date;
+    return db.transaction().execute(async (trx) => {
+      await lockCalendar(trx, userId);
+      const [stored, settings, preferences] = await Promise.all([
+        trx.selectFrom('task_schedule_blocks').select(blockColumns).where('user_id', '=', userId).execute(),
+        trx.selectFrom('study_availability').select('windows_json').where('user_id', '=', userId).executeTakeFirst(),
+        this.preferences(userId, trx),
+      ]);
+      const origins = new Map(stored.filter(({ id, date }) => blockIds.includes(id) && date < start)
+        .map((block) => [block.id, block]));
+      if (!origins.size) return [];
+      const lengths = new Map([...origins].map(([id, block]) => [id, block.end - block.start]));
+      // Plan exactly the duration of each selected session, independently of the whole task estimate.
+      const work = [...lengths].map(([taskId, length]) => ({ taskId, estimate: `${length}m`, deadline: null }));
+      const windows: AvailabilityWindow[] = settings ? JSON.parse(settings.windows_json) : calendarPlanningHours(preferences);
+      const result = await planCalendarForUser(trx, userId, work, stored.filter(({ id }) => !origins.has(id)),
+        windows, now, calendarPolicy(preferences), start);
+      const replacements = result.blocks.map(({ taskId, ...target }) => {
+        lengths.set(taskId, lengths.get(taskId)! - (target.end - target.start));
+        const origin = publicBlock(origins.get(taskId)!);
+        return { ...target, taskId: origin.taskId, ...(origin.assignment ? { assignment: true as const } : {}) };
+      });
+      if ([...lengths.values()].some((minutes) => minutes !== 0)) return [];
+
+      await trx.deleteFrom('task_schedule_blocks').where('user_id', '=', userId).where('id', 'in', [...origins.keys()]).execute();
+      await this.validate(trx, userId, replacements);
+      return this.insertBlocks(trx, userId, replacements);
+    });
+  }
+
+  private async insertBlocks(trx: Transaction<Database>, userId: string, blocks: TaskBlockInput[]) {
+    const created = await trx.insertInto('task_schedule_blocks').values(blocks.map((block) => ({
+      id: randomUUID(), user_id: userId, task_id: block.assignment ? null : block.taskId,
+      assignment_id: block.assignment ? block.taskId : null,
+      scheduled_date: block.date, start_minute: block.start, end_minute: block.end,
+    }))).returning(blockColumns).execute();
+    return created.map(publicBlock);
   }
 
   move(userId: string, id: string, target: CalendarTime, timeZone?: string) {

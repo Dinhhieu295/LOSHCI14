@@ -252,6 +252,48 @@ export interface Database {
     stopped_at: string | null;
     duration_seconds: number | null;
   };
+  telegram_settings: {
+    user_id: string;
+    chat_id: string | null;
+    telegram_user_id: string | null;
+    telegram_username: string | null;
+    telegram_first_name: string | null;
+    time_zone: Generated<string>;
+    morning_enabled: Generated<boolean>;
+    evening_enabled: Generated<boolean>;
+    urgent_enabled: Generated<boolean>;
+    nudge_enabled: Generated<boolean>;
+    linked_at: string | null;
+    updated_at: string;
+  };
+  telegram_link_codes: {
+    code: string;
+    user_id: string;
+    expires_at: string;
+    created_at: string;
+  };
+  telegram_notification_deliveries: {
+    id: string;
+    user_id: string;
+    dedupe_key: string;
+    kind: string;
+    sent_at: string;
+  };
+  telegram_processed_updates: {
+    update_id: string;
+    processed_at: string;
+  };
+  telegram_action_tokens: {
+    id: string;
+    user_id: string;
+    chat_id: string;
+    action_kind: string;
+    target_id: string | null;
+    payload_json: string;
+    applied_result: string | null;
+    expires_at: string;
+    created_at: string;
+  };
 }
 
 export type NewRow<T> = Omit<T, keyof { id: Generated<string> }>;

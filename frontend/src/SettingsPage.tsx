@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Bell, KeyRound, Moon } from 'lucide-react';
 import { api, assistantProviders, type AiProvider } from './api';
+import TelegramSettingsSection from './TelegramSettingsSection';
 import './planning.css';
 
 type AiSettings = {
@@ -76,6 +77,7 @@ export default function SettingsPage({ dark, reminders, onTheme, onReminders }: 
 
   return <div className="planning-page lifeos-settings">
     <header className="planning-heading"><h1>Cài đặt</h1></header>
+    <TelegramSettingsSection />
     <section className="panel planning-panel" aria-labelledby="ai-settings-title">
       <div className="planning-section-head">
         <h2 id="ai-settings-title"><KeyRound size={17} aria-hidden="true" /> Trợ lý AI</h2>

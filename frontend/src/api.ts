@@ -267,6 +267,52 @@ export interface ProjectFile {
   createdAt: string;
 }
 
+export type TelegramScenarioKind = 'morning' | 'urgent' | 'nudge' | 'evening';
+
+export interface TelegramSettings {
+  botConfigured: boolean;
+  botUsername: string | null;
+  linked: boolean;
+  telegramUsername: string | null;
+  telegramFirstName: string | null;
+  linkedAt: string | null;
+  timeZone: string;
+  morningEnabled: boolean;
+  eveningEnabled: boolean;
+  urgentEnabled: boolean;
+  nudgeEnabled: boolean;
+  schedule: {
+    morningMinute: number;
+    eveningMinute: number;
+    quietSummary: string;
+  };
+}
+
+export interface TelegramLinkCode {
+  code: string;
+  expiresAt: string;
+  botUsername: string | null;
+  deepLinkUrl: string | null;
+}
+
+export interface TelegramPreviewAction {
+  id: string;
+  label: string;
+  kind: 'done_task' | 'done_assignment' | 'auto_schedule' | 'reschedule_tomorrow' | 'snooze_urgent' | 'open_web';
+  url?: string;
+}
+
+export interface TelegramPreview {
+  kind: TelegramScenarioKind;
+  title: string;
+  html: string;
+  urgentCount: number;
+  timelineCount: number;
+  priorityCount: number;
+  shouldNotifyAuto: boolean;
+  actions: TelegramPreviewAction[];
+}
+
 const TOKEN_KEY = 'lifeos_token';
 const API_BASE_URL = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 export const getToken = () => localStorage.getItem(TOKEN_KEY);

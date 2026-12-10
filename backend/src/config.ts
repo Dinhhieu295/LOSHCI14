@@ -15,6 +15,21 @@ const envSchema = z.object({
   OLLAMA_API_KEY: z.string().trim().optional(),
   OLLAMA_MODEL: z.string().trim().min(1).default('qwen3.5:2b-q4_K_M'),
   ASSISTANT_SETTINGS_KEY: z.preprocess((value) => value === '' ? undefined : value, z.string().trim().min(32).optional()),
+  TELEGRAM_BOT_TOKEN: z.preprocess((value) => value === '' ? undefined : value, z.string().trim().min(10).optional()),
+  TELEGRAM_WEBHOOK_SECRET: z.preprocess((value) => value === '' ? undefined : value,
+    z.string().trim().min(8).max(256).regex(/^[A-Za-z0-9_-]+$/).optional()),
+  TELEGRAM_BOT_USERNAME: z.preprocess(
+    (value) => typeof value === 'string' ? value.trim().replace(/^@+/, '') || undefined : undefined,
+    z.string().min(1).optional(),
+  ),
+  TELEGRAM_POLLING: z.preprocess((value) => {
+    if (value === '' || value === undefined) return undefined;
+    if (value === true || value === 'true' || value === '1') return true;
+    if (value === false || value === 'false' || value === '0') return false;
+    return value;
+  }, z.boolean().optional()),
+  PUBLIC_APP_URL: z.preprocess((value) => value === '' ? undefined : value,
+    z.url({ protocol: /^https?$/ }).optional()),
 });
 
 export const config = envSchema.parse(process.env);
