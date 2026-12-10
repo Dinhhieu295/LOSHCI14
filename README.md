@@ -2,7 +2,7 @@
 
 LifeOS là ứng dụng tiếng Việt giúp sinh viên quản lý việc học, dự án và lịch cá nhân. Mỗi tài khoản có dữ liệu riêng. Trang **Tổng quan** gom các hạn chót và lịch thi. Trợ lý chuyển yêu cầu tiếng Việt thành câu trả lời ngắn hoặc thẻ đề xuất để người dùng kiểm tra và xác nhận.
 
-[Mở bản demo trên Render](https://loshci14-v2-web.onrender.com/) · [Chạy dự án](#chạy-nhanh-bằng-docker) · [Luồng xử lý](#kiến-trúc-và-luồng-dữ-liệu) · [Tích hợp Telegram dự kiến](#tích-hợp-telegram-dự-kiến)
+[Mở LifeOS trên Render](https://loshci14.onrender.com/) · [Chạy dự án](#chạy-nhanh-bằng-docker) · [Luồng xử lý](#kiến-trúc-và-luồng-dữ-liệu) · [Tích hợp Telegram dự kiến](#tích-hợp-telegram-dự-kiến)
 
 ## Tính năng
 
@@ -26,10 +26,10 @@ LifeOS là ứng dụng tiếng Việt giúp sinh viên quản lý việc học,
 
 ## Chạy nhanh bằng Docker
 
-Cài Docker và Docker Compose. Clone nhánh `codex/render-ollama-scheduler` để chạy cùng phiên bản mã nguồn với bản demo. Chạy lệnh từ thư mục gốc sau khi clone.
+Cài Docker và Docker Compose. Clone nhánh `main` để chạy cùng phiên bản mã nguồn với bản demo. Chạy lệnh từ thư mục gốc sau khi clone.
 
 ```sh
-git clone --branch codex/render-ollama-scheduler https://github.com/Dinhhieu295/LOSHCI14.git
+git clone --branch main https://github.com/Dinhhieu295/LOSHCI14.git
 cd LOSHCI14
 docker compose up --build -d
 docker compose ps
@@ -247,8 +247,8 @@ Kiểm thử luồng Telegram dự kiến bằng hai tài khoản LifeOS. Xác n
 
 1. Chuẩn bị cơ sở dữ liệu PostgreSQL, chẳng hạn một cơ sở dữ liệu trên Neon. Lấy chuỗi kết nối có TLS theo cấu hình của nhà cung cấp.
 2. Tạo Blueprint từ nhánh GitHub chứa cấu hình. Điền `DATABASE_URL` và `ASSISTANT_SETTINGS_KEY` cho dịch vụ API. Khi dùng lại cơ sở dữ liệu cũ, dùng cùng khóa mã hóa để đọc các API key đã lưu. Nếu triển khai bản riêng, cập nhật `CORS_ORIGIN` theo URL frontend của bản đó. [Cấu hình Render](render.yaml)
-3. Render build frontend với `VITE_API_URL` trỏ đến backend. API chạy migration trước khi khởi động. Khi cập nhật bản demo từ nhánh `codex/render-ollama-scheduler`, kiểm tra cả `loshci14-v2-api` và `loshci14-v2-web` dùng cùng commit. Dùng **Manual Deploy → Deploy latest commit** trên từng dịch vụ nếu bản mới chưa được triển khai.
-4. Mở `/health` trên URL API để kiểm tra PostgreSQL. Sau đó mở frontend để kiểm tra đăng nhập và gọi API. [LifeOS trên Render](https://loshci14-v2-web.onrender.com/) · [Health check](https://loshci14-v2-api.onrender.com/health)
+3. Kết nối repo qua tích hợp GitHub của Render, chọn nhánh `main` và **Auto-Deploy → On Commit**. Render build dịch vụ tương ứng khi có thay đổi dưới `frontend/` hoặc `backend/`. Frontend dùng `VITE_API_URL` để gọi API. API chạy migration trước khi khởi động.
+4. Mở `/health` trên URL API để kiểm tra PostgreSQL. Sau đó mở frontend để kiểm tra đăng nhập và gọi API. [LifeOS trên Render](https://loshci14.onrender.com/) · [Health check](https://loshci14-v2-api.onrender.com/health)
 
 ### Dùng Ollama trên máy phát triển
 

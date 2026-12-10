@@ -1,6 +1,8 @@
 services:
   - type: web
     name: loshci14-v2-api
+    branch: main
+    autoDeployTrigger: commit
     runtime: node
     rootDir: backend
     region: singapore
@@ -20,10 +22,12 @@ services:
       - key: SESSION_TTL_DAYS
         value: 30
       - key: CORS_ORIGIN
-        value: https://loshci14-v2-web.onrender.com
+        value: https://loshci14.onrender.com,https://loshci14-v2-web.onrender.com
 
   - type: web
-    name: loshci14-v2-web
+    name: loshci14
+    branch: main
+    autoDeployTrigger: commit
     runtime: static
     rootDir: frontend
     buildCommand: npm ci && npm run build

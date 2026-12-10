@@ -27,7 +27,7 @@ Compose starts PostgreSQL and the API, applies database migrations before starti
 
 The backend requires PostgreSQL. For local development, `DATABASE_URL` in `.env.example` connects to `127.0.0.1:5432`; start the database from the repository root with `docker compose up -d db`. Set `DATABASE_URL` to the PostgreSQL connection string in the deployment environment.
 
-For Render, the repository-root `render.yaml` provisions PostgreSQL, the API, and the frontend; it wires their URLs and runs `npm run db:migrate:prod` before starting the API. The Blueprint uses Render's free Postgres plan, which expires after 30 days. A newly provisioned database starts empty.
+On Render, the API builds from `backend/` on `main` and runs `npm run db:migrate:prod` before starting. Set `DATABASE_URL` to the existing PostgreSQL connection string and allow the deployed frontend in `CORS_ORIGIN`. [Production health check](https://loshci14-v2-api.onrender.com/health)
 
 ## Demo data
 
