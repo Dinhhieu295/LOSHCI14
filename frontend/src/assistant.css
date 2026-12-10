@@ -82,10 +82,10 @@
 .lifeos-assistant::backdrop { background: #101a2866; }
 .assistant-layout { display: flex; flex-direction: column; height: 100%; }
 .assistant-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px; border-bottom: 1px solid var(--ai-line); }
-.assistant-header h2 { display: flex; gap: 8px; align-items: center; font-size: 18px; margin: 0; }
+.assistant-header h2 { display: flex; gap: 8px; align-items: center; font-size: var(--type-section); margin: 0; }
 .assistant-header h2 svg { color: var(--ai-accent); }
-.assistant-scroll { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; background: var(--ai-canvas); font-size: 15px; }
-.assistant-scroll > [role='status'] { color: var(--ai-muted); font-size: 13px; }
+.assistant-scroll { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; background: var(--ai-canvas); font-size: var(--type-body); }
+.assistant-scroll > [role='status'] { color: var(--ai-muted); font-size: var(--type-label); }
 .assistant-welcome p { margin-top: 0; line-height: 1.5; }
 .assistant-message, .assistant-draft {
   border: 1px solid var(--ai-line);
@@ -103,12 +103,14 @@
 .assistant-draft dt { color: var(--ai-muted); font-weight: 600; }
 .assistant-draft dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .assistant-draft-editor fieldset { display: grid; gap: 10px; min-width: 0; padding: 0; margin: 0; border: 0; }
-.assistant-draft-editor label { display: grid; gap: 4px; min-width: 0; }
+.assistant-draft-editor label { display: grid; gap: 6px; min-width: 0; font-size: var(--type-label); font-weight: 600; }
 .assistant-draft-editor :is(input:not([type='checkbox']), select, textarea) {
   width: 100%;
   min-width: 0;
   padding: 7px 8px;
   font: inherit;
+  font-size: var(--type-input);
+  font-weight: 400;
   color: var(--ai-text);
   background: var(--ai-field);
   border: 1px solid var(--ai-control-line);
@@ -121,13 +123,14 @@
 .assistant-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .assistant-compose { display: grid; gap: 8px; border-top: 1px solid var(--ai-line); padding: 12px 16px 16px; }
 .assistant-compose > div { display: flex; align-items: flex-end; gap: 8px; }
-.assistant-label { font-size: 14px; font-weight: 650; }
+.assistant-label { font-size: var(--type-label); font-weight: 650; }
 .assistant-compose textarea {
   flex: 1;
   min-width: 0;
   max-height: 130px;
   resize: vertical;
   font: inherit;
+  font-size: var(--type-input);
   line-height: 1.5;
   color: var(--ai-text);
   background: var(--ai-field);
@@ -135,7 +138,7 @@
   border-radius: 10px;
   padding: 8px;
 }
-.assistant-compose small { color: var(--ai-muted); font-size: 13px; line-height: 1.45; }
+.assistant-compose small { color: var(--ai-muted); font-size: var(--type-label); line-height: 1.45; }
 .assistant-compose > div > :is(.icon-button, .primary-button) {
   display: grid;
   place-items: center;
@@ -156,9 +159,9 @@
 .lifeos-settings .planning-panel { background: var(--ai-surface); border-color: var(--ai-line); }
 .lifeos-settings h2 { display: flex; align-items: center; gap: 8px; }
 .lifeos-settings h2 svg { color: var(--ai-accent); }
-.lifeos-settings .planning-pill { color: var(--ai-accent); background: var(--ai-tint); font-size: 13px; font-weight: 650; }
-.lifeos-settings .planning-field { font-size: 14px; }
-.lifeos-settings .planning-panel p { color: var(--ai-muted); font-size: 14px; }
+.lifeos-settings .planning-pill { color: var(--ai-accent); background: var(--ai-tint); font-size: var(--type-label); font-weight: 650; }
+.lifeos-settings .planning-field { font-size: var(--type-label); }
+.lifeos-settings .planning-panel p { color: var(--ai-muted); font-size: var(--type-body); }
 .lifeos-settings .planning-field :is(input, select) {
   min-height: 42px;
   padding-inline: 10px;
@@ -168,12 +171,12 @@
 }
 .ai-settings-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .ai-settings-key { grid-column: 1 / -1; }
-.settings-preferences label { display: flex; align-items: center; gap: 9px; font-size: 14px; }
+.settings-preferences label { display: flex; align-items: center; gap: 9px; font-size: var(--type-label); }
 .settings-preferences label span { flex: 1; }
 .settings-preferences label input { width: 18px; height: 18px; accent-color: var(--ai-accent); }
-.assistant-context { margin: 4px 0 0; color: var(--ai-muted); font-size: 13px; overflow-wrap: anywhere; }
+.assistant-context { margin: 4px 0 0; color: var(--ai-muted); font-size: var(--type-label); overflow-wrap: anywhere; }
 .assistant-clear-history { justify-self: start; }
-.assistant-compose .assistant-attachment { align-items: center; flex-wrap: wrap; font-size: 12px; }
+.assistant-compose .assistant-attachment { align-items: center; flex-wrap: wrap; font-size: var(--type-caption); }
 .assistant-attachment span { min-width: 0; overflow-wrap: anywhere; }
 
 :root :is(.lifeos-assistant, .lifeos-settings) .primary-button {
@@ -210,7 +213,7 @@
 :root :is(.lifeos-assistant, .lifeos-settings) .form-error[role='alert'] {
   color: var(--ai-error-text);
   background: var(--ai-error-bg);
-  font-size: 14px;
+  font-size: var(--type-body);
   line-height: 1.5;
 }
 

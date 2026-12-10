@@ -4,17 +4,15 @@ import type { Project, ProjectTask } from './api';
 import { dateLabel, localDate } from './studyPlanning';
 import { dateOf, shiftDate } from './taskCalendar';
 
-export default function ProjectWorkProgress({ projects, tasksByProject, onOpenTask, today, mode = 'progress' }: {
+export default function ProjectWorkProgress({ projects, tasksByProject, onOpenTask, today }: {
   projects: Project[];
   tasksByProject: Record<string, ProjectTask[]>;
   onOpenTask: (projectId: string, taskId: string) => void;
   today: string;
-  mode?: 'progress' | 'deadlines';
 }) {
   const fieldId = useId();
   const [filter, setFilter] = useState('all');
   const [projectId, setProjectId] = useState('');
-  const deadlineMode = mode === 'deadlines';
   const nextWeek = localDate(shiftDate(dateOf(today), 7));
   const scopedProject = projects.some((project) => project.id === projectId) ? projectId : '';
   const items = projects.flatMap((project) => (tasksByProject[project.id] ?? []).map((task) => {
@@ -34,8 +32,7 @@ export default function ProjectWorkProgress({ projects, tasksByProject, onOpenTa
 
   return (
     <section className="panel planning-panel">
-      <h2>{deadlineMode ? 'Task của các dự án' : 'Tiến độ công việc'}</h2>
-      {!deadlineMode && <p>{items.filter((item) => item.done).length}/{items.length} công việc đã hoàn thành.</p>}
+      <h2>Task của các dự án</h2>
       <div className="planning-form">
         <div className="planning-field">
           <label htmlFor={`${fieldId}-project`}>Dự án</label>
@@ -48,24 +45,21 @@ export default function ProjectWorkProgress({ projects, tasksByProject, onOpenTa
           <label htmlFor={`${fieldId}-deadline`}>Lọc task</label>
           <select id={`${fieldId}-deadline`} value={filter} onChange={(event) => setFilter(event.target.value)}>
             <option value="all">Tất cả</option>
-            {deadlineMode && <option value="soon">Sắp đến hạn (7 ngày)</option>}
+            <option value="soon">Sắp đến hạn (7 ngày)</option>
             <option value="overdue">Quá hạn</option>
           </select>
         </div>
       </div>
       {visible.length === 0 ? <p>{items.length ? 'Không có công việc trong bộ lọc này.' : 'Chưa có task trong các dự án.'}</p> : (
         <ul className="planning-list">
-          {visible.map(({ project, task, done, overdue, soon }) => (
+          {visible.map(({ project, task, overdue, soon }) => (
             <li className="planning-row" key={task.id}>
               <div>
                 <button type="button" className="planning-open" onClick={() => onOpenTask(project.id, task.id)}>{task.title} <ArrowUpRight size={14} /></button>
                 <p>{project.title} · {task.dueDate ? <>Hạn <time dateTime={task.dueDate}>{dateLabel(task.dueDate)}
                   {task.dueDate.slice(0, 4) !== today.slice(0, 4) && `/${task.dueDate.slice(0, 4)}`}</time></> : 'Chưa đặt hạn'}</p>
-                {!deadlineMode && done && task.completedAt && <p>
-                  Xong lúc {new Date(task.completedAt).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })}
-                </p>}
               </div>
-              {(overdue || (deadlineMode && soon)) && <span className="planning-pill" data-due={overdue ? 'overdue' : 'soon'}>
+              {(overdue || soon) && <span className="planning-pill" data-due={overdue ? 'overdue' : 'soon'}>
                 {overdue ? 'Quá hạn' : task.dueDate === today ? 'Đến hạn hôm nay' : 'Sắp đến hạn'}
               </span>}
             </li>

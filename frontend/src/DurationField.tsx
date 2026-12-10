@@ -25,16 +25,18 @@ export default function DurationField({ label, minutes, onChange, min = 1, max =
   }
 
   return <div className="duration-control" role="group" aria-labelledby={id}>
-    <span id={id}>{label}</span>
+    <span id={id} className="duration-label">{label}</span>
     <div className="duration-field">
-      <label className="planning-field">Giờ
+      <label className="planning-field">
         <input aria-label={`${label}, giờ`} type="number" step={1} inputMode="numeric" min={0} max={Math.floor(max / 60)}
           ref={(input) => input?.setCustomValidity(error)} value={hours}
           onChange={(event) => update(event.target.value, remainder)} />
+        <span className="duration-unit">Giờ</span>
       </label>
-      <label className="planning-field">Phút
+      <label className="planning-field">
         <input aria-label={`${label}, phút`} type="number" step={1} inputMode="numeric" min={0} max={59}
           value={remainder} onChange={(event) => update(hours, event.target.value)} />
+        <span className="duration-unit">Phút</span>
       </label>
     </div>
     {name && <input type="hidden" name={name} value={total ?? ''} />}

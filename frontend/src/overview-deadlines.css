@@ -30,7 +30,7 @@
 
 .overview-deadlines-header h2 {
   margin: 0;
-  font: 750 21px/1.2 var(--serif);
+  font: 750 var(--type-section)/1.2 var(--serif);
   color: var(--deadline-ink);
 }
 
@@ -49,7 +49,7 @@
   border: 0;
   border-radius: 7px;
   color: var(--deadline-muted);
-  font-size: 13px;
+  font-size: var(--type-label);
   font-weight: 650;
 }
 
@@ -88,7 +88,7 @@
   padding: 9px 12px;
   background: var(--deadline-tint);
   color: var(--deadline-ink);
-  font: 750 14px/1.4 var(--serif);
+  font: 750 var(--type-subheading)/1.4 var(--serif);
 }
 
 .overview-deadline-group h3 span { color: var(--deadline-state); }
@@ -120,10 +120,10 @@
 
 .overview-deadline-copy, .overview-deadline-date { display: grid; gap: 3px; line-height: 1.3; }
 .overview-deadline-copy { overflow-wrap: anywhere; }
-.overview-deadline-copy strong { font-size: 14px; }
-.overview-deadline-copy small, .overview-deadline-date time { font-size: 12px; color: var(--deadline-muted); }
+.overview-deadline-copy strong { font-size: var(--type-label); }
+.overview-deadline-copy small, .overview-deadline-date time { font-size: var(--type-caption); color: var(--deadline-muted); }
 .overview-deadline-date { text-align: right; font-variant-numeric: tabular-nums; }
-.overview-deadline-date strong { font-size: 13px; color: var(--deadline-state); }
+.overview-deadline-date strong { font-size: var(--type-label); color: var(--deadline-state); }
 .overview-deadline-arrow { color: var(--deadline-muted); }
 .overview-deadline-more { margin: 9px 12px; }
 
@@ -136,7 +136,7 @@
   border-radius: 9px;
   background: var(--deadline-tint);
   color: var(--deadline-muted);
-  font-size: 14px;
+  font-size: var(--type-label);
 }
 
 @media (max-width: 480px) {

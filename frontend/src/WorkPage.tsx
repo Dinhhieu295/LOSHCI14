@@ -1,40 +1,33 @@
 import { useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
-import { Briefcase, CheckCircle2, Circle, ClipboardList, FolderKanban, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react';
-import { api, type NoticeHandler, type Project, type ProjectTask, type TaskCategory } from './api';
+import { Briefcase, CheckCircle2, Circle, ClipboardList, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react';
+import { api, type NoticeHandler, type ProjectTask, type TaskCategory } from './api';
 import ClockInput from './ClockInput';
 import DurationField, { formatDuration } from './DurationField';
 import WeeklyScheduleFields, { readWeeklySlots } from './WeeklyScheduleFields';
 import { parseClockMinutes } from './clock';
-import ProjectWorkProgress from './ProjectWorkProgress';
 import { dateLabel, localDate, timeLabel, weekdays } from './studyPlanning';
 import { dateOf, durationMinutes, undone, weekdayOf, workCategoryLabels } from './taskCalendar';
 import './planning.css';
 
-export type WorkView = TaskCategory | 'projects';
-
 type TaskInput = Pick<ProjectTask, 'title' | 'dueDate' | 'estimate' | 'fixedSlot' | 'weeklySlots' | 'plannedSlot' | 'commuteMinutes'> & { category: TaskCategory };
 
 type Props = {
-  view: WorkView;
+  view: TaskCategory;
   activeTaskId: string | null;
   personalTasks: ProjectTask[];
   setPersonalTasks: Dispatch<SetStateAction<ProjectTask[]>>;
-  projects: Project[];
-  tasksByProject: Record<string, ProjectTask[]>;
-  onViewChange: (view: WorkView) => void;
+  onViewChange: (view: TaskCategory) => void;
   onSelectTask: (id: string | null) => void;
-  onOpenProjectTask: (projectId: string, taskId: string) => void;
   onNotice: NoticeHandler;
 };
 
-export default function WorkPage({ view, activeTaskId, personalTasks, setPersonalTasks, projects, tasksByProject,
-  onViewChange, onSelectTask, onOpenProjectTask, onNotice }: Props) {
+export default function WorkPage({ view: category, activeTaskId, personalTasks, setPersonalTasks,
+  onViewChange, onSelectTask, onNotice }: Props) {
   const [creating, setCreating] = useState(false);
   const [typeFilter, setTypeFilter] = useState('all');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef(false);
-  const category = view === 'employment' ? 'employment' : 'personal';
   const weekly = category === 'employment';
   const groupTasks = personalTasks.filter((task) => (task.category ?? 'personal') === category);
   const selected = groupTasks.find((task) => task.id === activeTaskId);
@@ -74,7 +67,7 @@ export default function WorkPage({ view, activeTaskId, personalTasks, setPersona
     onSelectTask(null);
     setError('');
   };
-  const changeView = (nextView: WorkView) => {
+  const changeView = (nextView: TaskCategory) => {
     setCreating(false);
     setTypeFilter('all');
     setError('');
@@ -99,89 +92,80 @@ export default function WorkPage({ view, activeTaskId, personalTasks, setPersona
     <div className="planning-page">
       <header className="planning-heading">
         <h1>Công việc</h1>
-        <p>Theo dõi việc làm, việc cá nhân và việc dự án.</p>
+        <p>Theo dõi việc làm và việc cá nhân.</p>
       </header>
       <nav className="planning-nav" aria-label="Mục công việc">
-        <button type="button" aria-pressed={view === 'employment'} onClick={() => changeView('employment')}>
+        <button type="button" aria-pressed={category === 'employment'} onClick={() => changeView('employment')}>
           <Briefcase size={16} /> {workCategoryLabels.employment}
         </button>
-        <button type="button" aria-pressed={view === 'personal'} onClick={() => changeView('personal')}>
+        <button type="button" aria-pressed={category === 'personal'} onClick={() => changeView('personal')}>
           <ClipboardList size={16} /> {workCategoryLabels.personal}
         </button>
-        <button type="button" aria-pressed={view === 'projects'} onClick={() => changeView('projects')}>
-          <FolderKanban size={16} /> Việc dự án
-        </button>
       </nav>
-      {view === 'projects' ? (
-        <ProjectWorkProgress projects={projects} tasksByProject={tasksByProject} onOpenTask={onOpenProjectTask} today={today} />
-      ) : (
-        <>
-          {(creating || selected) && <PersonalTaskForm key={selected?.id ?? category}
-            task={selected} initialCategory={category} busy={busy} onSave={save} onClose={closeEditor} />}
-          {error && <p className="form-error" role="alert">{error}</p>}
-          <section className="panel planning-panel">
-            <div className="planning-section-head">
-              <div><h2>{workCategoryLabels[category]}</h2><p>{weekly
-                ? `${groupTasks.filter((task) => task.fixedSlot && undone(task)).length} lịch hằng tuần đang hoạt động`
-                : `${groupTasks.filter(undone).length} việc chưa hoàn thành`}</p></div>
-              {!creating && !selected && <button className="primary-button" onClick={() => { setError(''); setCreating(true); }}>
-                <Plus size={16} /> Thêm công việc
-              </button>}
-            </div>
-            {activeTaskId && !selected && !creating && <p role="status">Công việc này đã bị xóa hoặc không còn tồn tại.</p>}
-            {groupTasks.length > 0 && !weekly && <div className="planning-form">
-              <div className="planning-field">
-                <label htmlFor="work-personal-type">Lọc theo cách xếp giờ</label>
-                <select id="work-personal-type" value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)}>
-                  <option value="all">Tất cả</option><option value="fixed">Giờ cố định</option><option value="flexible">Linh hoạt</option>
-                </select>
-              </div>
-            </div>}
-            {rows.length === 0 ? (
-              <p>{groupTasks.length ? 'Không có việc trong bộ lọc này.' : category === 'employment'
-                ? 'Thêm lịch đi dạy hoặc ca làm thêm lặp hằng tuần.'
-                : 'Thêm một việc như dự sinh nhật hoặc đi du lịch.'}</p>
-            ) : <ul className="planning-list">
-              {rows.map((task) => {
-                const active = undone(task);
-                const action = weekly ? (active ? 'Tạm dừng' : 'Tiếp tục') : (active ? 'Hoàn thành' : 'Mở lại');
-                const StatusIcon = weekly ? (active ? Pause : Play) : (active ? Circle : CheckCircle2);
-                return (
-                  <li className="planning-row" key={task.id}>
-                    <div>
-                      <strong>{task.title}</strong>
-                      {task.fixedSlot ? (
-                        weekly ? <>
-                          <p>{(task.weeklySlots ?? [task.fixedSlot]).map((slot) =>
-                            `${weekdays[weekdayOf(dateOf(slot.date)) - 1]} ${timeLabel(slot.start)}–${timeLabel(slot.end)}`).join(' · ')}</p>
-                          {!!task.commuteMinutes && <p>Nghỉ {formatDuration(task.commuteMinutes)} sau mỗi buổi</p>}
-                        </> : <p>Một lần · {dateLabel(task.fixedSlot.date)} · {timeLabel(task.fixedSlot.start)}–{timeLabel(task.fixedSlot.end)}</p>
-                      ) : weekly ? <p>Chưa đặt lịch hằng tuần</p> : <p>{[
-                        task.dueDate ? `Dự kiến ${dateLabel(task.dueDate)}` : 'Chưa đặt ngày',
-                        task.plannedSlot?.period && `buổi ${task.plannedSlot.period}`,
-                        task.plannedSlot?.start !== undefined && `từ ${timeLabel(task.plannedSlot.start)}`,
-                        task.plannedSlot?.end !== undefined && `đến ${timeLabel(task.plannedSlot.end)}`,
-                      ].filter(Boolean).join(' · ')}</p>}
-                      {task.dueDate && task.dueDate < today && active && <p>Quá hạn</p>}
-                    </div>
-                    <div className="planning-actions">
-                      {(!weekly || task.fixedSlot) && <button type="button" className="icon-button" disabled={busy}
-                        aria-label={`${action} ${task.title}`} title={action}
-                        onClick={() => void run(weekly ? `Đã ${action.toLowerCase()} lịch hằng tuần.` : `Đã ${action.toLowerCase()} công việc.`,
-                          () => commit({ isDone: active }, task.id))}>
-                        <StatusIcon size={18} />
-                      </button>}
-                      <button type="button" className="icon-button" disabled={busy} aria-label={`Sửa ${task.title}`}
-                        onClick={() => { setCreating(false); setError(''); onSelectTask(task.id); }}><Pencil size={16} /></button>
-                      <button type="button" className="icon-button" disabled={busy} aria-label={`Xóa ${task.title}`} onClick={() => void remove(task)}><Trash2 size={16} /></button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>}
-          </section>
-        </>
-      )}
+      {(creating || selected) && <PersonalTaskForm key={selected?.id ?? category}
+        task={selected} initialCategory={category} busy={busy} onSave={save} onClose={closeEditor} />}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <section className="panel planning-panel">
+        <div className="planning-section-head">
+          <div><h2>{workCategoryLabels[category]}</h2><p>{weekly
+            ? `${groupTasks.filter((task) => task.fixedSlot && undone(task)).length} lịch hằng tuần đang hoạt động`
+            : `${groupTasks.filter(undone).length} việc chưa hoàn thành`}</p></div>
+          {!creating && !selected && <button className="primary-button" onClick={() => { setError(''); setCreating(true); }}>
+            <Plus size={16} /> Thêm công việc
+          </button>}
+        </div>
+        {activeTaskId && !selected && !creating && <p role="status">Công việc này đã bị xóa hoặc không còn tồn tại.</p>}
+        {groupTasks.length > 0 && !weekly && <div className="planning-form">
+          <div className="planning-field">
+            <label htmlFor="work-personal-type">Lọc theo cách xếp giờ</label>
+            <select id="work-personal-type" value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)}>
+              <option value="all">Tất cả</option><option value="fixed">Giờ cố định</option><option value="flexible">Linh hoạt</option>
+            </select>
+          </div>
+        </div>}
+        {rows.length === 0 ? (
+          <p>{groupTasks.length ? 'Không có việc trong bộ lọc này.' : category === 'employment'
+            ? 'Thêm lịch đi dạy hoặc ca làm thêm lặp hằng tuần.'
+            : 'Thêm một việc như dự sinh nhật hoặc đi du lịch.'}</p>
+        ) : <ul className="planning-list">
+          {rows.map((task) => {
+            const active = undone(task);
+            const action = weekly ? (active ? 'Tạm dừng' : 'Tiếp tục') : (active ? 'Hoàn thành' : 'Mở lại');
+            const StatusIcon = weekly ? (active ? Pause : Play) : (active ? Circle : CheckCircle2);
+            return (
+              <li className="planning-row" key={task.id}>
+                <div>
+                  <strong>{task.title}</strong>
+                  {task.fixedSlot ? (
+                    weekly ? <>
+                      <p>{(task.weeklySlots ?? [task.fixedSlot]).map((slot) =>
+                        `${weekdays[weekdayOf(dateOf(slot.date)) - 1]} ${timeLabel(slot.start)}–${timeLabel(slot.end)}`).join(' · ')}</p>
+                      {!!task.commuteMinutes && <p>Nghỉ {formatDuration(task.commuteMinutes)} sau mỗi buổi</p>}
+                    </> : <p>Một lần · {dateLabel(task.fixedSlot.date)} · {timeLabel(task.fixedSlot.start)}–{timeLabel(task.fixedSlot.end)}</p>
+                  ) : weekly ? <p>Chưa đặt lịch hằng tuần</p> : <p>{[
+                    task.dueDate ? `Dự kiến ${dateLabel(task.dueDate)}` : 'Chưa đặt ngày',
+                    task.plannedSlot?.period && `buổi ${task.plannedSlot.period}`,
+                    task.plannedSlot?.start !== undefined && `từ ${timeLabel(task.plannedSlot.start)}`,
+                    task.plannedSlot?.end !== undefined && `đến ${timeLabel(task.plannedSlot.end)}`,
+                  ].filter(Boolean).join(' · ')}</p>}
+                  {task.dueDate && task.dueDate < today && active && <p>Quá hạn</p>}
+                </div>
+                <div className="planning-actions">
+                  {(!weekly || task.fixedSlot) && <button type="button" className="icon-button" disabled={busy}
+                    aria-label={`${action} ${task.title}`} title={action}
+                    onClick={() => void run(weekly ? `Đã ${action.toLowerCase()} lịch hằng tuần.` : `Đã ${action.toLowerCase()} công việc.`,
+                      () => commit({ isDone: active }, task.id))}>
+                    <StatusIcon size={18} />
+                  </button>}
+                  <button type="button" className="icon-button" disabled={busy} aria-label={`Sửa ${task.title}`}
+                    onClick={() => { setCreating(false); setError(''); onSelectTask(task.id); }}><Pencil size={16} /></button>
+                  <button type="button" className="icon-button" disabled={busy} aria-label={`Xóa ${task.title}`} onClick={() => void remove(task)}><Trash2 size={16} /></button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>}
+      </section>
     </div>
   );
 }

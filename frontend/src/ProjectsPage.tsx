@@ -704,7 +704,7 @@ export default function ProjectsPage({
     {header}
     {navigation}
     <div className="planning-page">
-      {loading ? <p role="status">Đang tải task…</p> : <ProjectWorkProgress mode="deadlines" projects={projects}
+      {loading ? <p role="status">Đang tải task…</p> : <ProjectWorkProgress projects={projects}
         tasksByProject={tasksByProject} today={localDate(new Date())} onOpenTask={(id, taskId) => onSelectProject?.(id, taskId)} />}
     </div>
   </>;

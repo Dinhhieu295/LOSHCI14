@@ -45,13 +45,14 @@ import {
   type StudyLog,
   type StudyNote,
   type StudySummary,
+  type TaskCategory,
   type User,
 } from './api';
 import ProjectsPage, { type ProjectView } from './ProjectsPage';
 import ProfileEditor from './ProfileEditor';
 import GlobalSearch, { type SearchTarget } from './GlobalSearch';
 import StudyPage, { computeUnifiedStudyHours, type StudyTab } from './StudyPage';
-import WorkPage, { type WorkView } from './WorkPage';
+import WorkPage from './WorkPage';
 import StudyRecommendations from './StudyRecommendations';
 import TimetablePage from './TimetablePage';
 import LifeOsAssistant from './LifeOsAssistant';
@@ -75,7 +76,7 @@ interface UrlState {
   noteId: string | null;
   studyTab: StudyTab;
   projectView: ProjectView;
-  workView: WorkView;
+  workView: TaskCategory;
   calendarWeek: string | null;
   calendarAvailability: boolean;
 }
@@ -101,10 +102,12 @@ function readUrlState(): UrlState {
     : assignmentId ? 'assignments' : examId ? 'exams' : noteId ? 'notes' : 'courses';
   const view = params.get('view');
   const legacyPlanning = String(pathSeg) === 'planning' || String(querySection) === 'planning';
+  const legacyProjectWork = (section === 'work' && view === 'projects') || (legacyPlanning && view === 'work');
   if (legacyPlanning) {
-    section = view === 'availability' ? 'calendar' : view === 'work' ? 'work' : 'study';
+    section = view === 'availability' ? 'calendar' : 'study';
     if (section === 'study') studyTab = 'recommendations';
   }
+  if (legacyProjectWork) section = 'projects';
   if (String(pathSeg) === 'gpa' || String(querySection) === 'gpa') {
     section = 'study';
     studyTab = 'courses';
@@ -119,9 +122,8 @@ function readUrlState(): UrlState {
   const date = week && /^\d{4}-\d{2}-\d{2}$/.test(week) ? new Date(`${week}T12:00:00Z`) : null;
   const calendarWeek = date && Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === week ? week : null;
   return { section, projectId, taskId, courseId, assignmentId, examId, noteId, studyTab, calendarWeek,
-    projectView: section === 'projects' && view === 'deadlines' ? 'deadlines' : 'list',
-    workView: view === 'projects' || (legacyPlanning && view === 'work') ? 'projects'
-      : view === 'employment' ? 'employment' : 'personal',
+    projectView: section === 'projects' && (view === 'deadlines' || legacyProjectWork) ? 'deadlines' : 'list',
+    workView: view === 'employment' ? 'employment' : 'personal',
     calendarAvailability: section === 'calendar' && view === 'availability' };
 }
 
@@ -136,7 +138,7 @@ function buildUrl(
     noteId?: string | null;
     studyTab?: StudyTab;
     projectView?: ProjectView;
-    workView?: WorkView;
+    workView?: TaskCategory;
     calendarWeek?: string | null;
     calendarAvailability?: boolean;
   } = {},
@@ -156,11 +158,8 @@ function buildUrl(
     if (opts.noteId) params.set('note', opts.noteId);
   }
   if (section === 'work') {
-    if (opts.workView === 'projects') params.set('view', 'projects');
-    else {
-      if (opts.workView === 'employment') params.set('view', 'employment');
-      if (opts.taskId) params.set('task', opts.taskId);
-    }
+    if (opts.workView === 'employment') params.set('view', 'employment');
+    if (opts.taskId) params.set('task', opts.taskId);
   }
   if (section === 'calendar') {
     if (opts.calendarWeek) params.set('week', opts.calendarWeek);
@@ -216,7 +215,7 @@ export default function App() {
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(initialUrl.noteId);
   const [studyTab, setStudyTab] = useState<StudyTab>(initialUrl.studyTab);
   const [projectView, setProjectView] = useState<ProjectView>(initialUrl.projectView);
-  const [workView, setWorkView] = useState<WorkView>(initialUrl.workView);
+  const [workView, setWorkView] = useState<TaskCategory>(initialUrl.workView);
   const [calendarWeek, setCalendarWeek] = useState<string | null>(initialUrl.calendarWeek);
   const [calendarAvailability, setCalendarAvailability] = useState(initialUrl.calendarAvailability);
   const [planningRevision, setPlanningRevision] = useState(0);
@@ -306,7 +305,7 @@ export default function App() {
         noteId?: string | null;
         studyTab?: StudyTab;
         projectView?: ProjectView;
-        workView?: WorkView;
+        workView?: TaskCategory;
         calendarWeek?: string | null;
         calendarAvailability?: boolean;
         replace?: boolean;
@@ -810,7 +809,7 @@ export default function App() {
                 <strong>Học tập:</strong> quản lý môn học, bài tập, kỳ thi, ghi chú và nhật ký học.
               </li>
               <li>
-                <strong>Công việc:</strong> quản lý việc làm, việc cá nhân và theo dõi tiến độ dự án.
+                <strong>Công việc:</strong> quản lý việc làm và việc cá nhân.
               </li>
               <li>
                 <strong>Lịch trình:</strong> xem lịch học, hạn công việc và xếp giờ theo từng tuần.
@@ -1074,11 +1073,8 @@ export default function App() {
               activeTaskId={selectedTaskId}
               personalTasks={personalTasks}
               setPersonalTasks={setPersonalTasks}
-              projects={projects}
-              tasksByProject={tasksByProject}
               onViewChange={(view) => navigateSection('work', { workView: view, taskId: null })}
               onSelectTask={(taskId) => navigateSection('work', { taskId, replace: true })}
-              onOpenProjectTask={(projectId, taskId) => navigateSection('projects', { projectId, taskId })}
               onNotice={showNotice}
             />
           )}
