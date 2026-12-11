@@ -16,6 +16,7 @@ import { answerLocalQuery } from './local-queries.js';
 import { readStudySession } from './study-session.js';
 import { messageWithFile, modelText, sendModel, type AssistantFile, type AssistantTool, type ModelItem } from './provider.js';
 import { assistantConnection, defaultModels } from './connection.js';
+import { newCourseRequest, readCourseCreation } from './course-create.js';
 import type { AiConnection, AssistantStore } from './store.js';
 
 type Actions = ReturnType<typeof createAssistantActions>;
@@ -80,7 +81,6 @@ const newCourseArgs = z.strictObject({
   instructor: z.string().nullish().describe('Tên giảng viên'),
 });
 const newCourseFormat = { name: 'new_course', schema: z.toJSONSchema(newCourseArgs.required()) };
-const newCourseRequest = /^(?:(?:hãy|giúp mình|giúp tôi)\s+)?(?:thêm|tạo)\s+(?:môn học|môn)(?=\s|[:.]|$)/iu;
 const newInstruction = /^(?:(?:hãy|giúp mình|giúp tôi)\s+)?(?:thêm|tạo|ghi|lập|đặt|sửa|cập nhật|xóa|hoàn thành|đánh dấu|bắt đầu|dừng|mở|đổi|dời|rời|chuyển|bật|tắt)\s/iu;
 const uploadFile = raw({ type: [...supportedFiles], limit: '8mb', inflate: false });
 
@@ -321,6 +321,11 @@ ${actions.catalog}`;
             reply = [...evidence, 'Kiểm tra các đầu điểm bên dưới rồi bấm Áp dụng.'].join('\n');
           }
         }
+      }
+      const directCourse = !reply && !attachment ? readCourseCreation(intentText, now) : undefined;
+      if (directCourse) {
+        drafts.push(await actions.prepare(session.userId, { operation: 'create', resource: 'courses', data: directCourse }, context));
+        reply = 'Bạn có thể kiểm tra thông tin môn học bên dưới rồi bấm Áp dụng.';
       }
       if (!reply && selectedConnection?.provider === 'ollama' && !attachment && newCourseRequest.test(lastMessage.content)) {
         const output = await sendModel(selectedConnection, [{ role: 'user', content: lastMessage.content }],

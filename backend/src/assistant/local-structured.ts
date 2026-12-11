@@ -4,6 +4,7 @@ import { HttpError } from '../http/errors.js';
 import type { createAssistantActions } from './actions.js';
 import { modelText, sendModel } from './provider.js';
 import type { AiConnection } from './store.js';
+import { readCourseCreation } from './course-create.js';
 import { readStudySession } from './study-session.js';
 import { readTaskTime, taskSlotReply } from './task-time.js';
 import type { AssistantAttachment, WorkspaceKind } from './workspace.js';
@@ -149,6 +150,10 @@ export async function prepareLocalCreate(options: StructuredOptions) {
   const { actions, userId, text, now, context, attachment } = options;
   const blank = !attachment && blankCreateIntent(text);
   if (blank) return { draft: await actions.prepare(userId, blank, context), reply: draftReply };
+  const course = !attachment && readCourseCreation(text, now);
+  if (course) {
+    return { draft: await actions.prepare(userId, { resource: 'courses', operation: 'create', data: course }, context), reply: draftReply };
+  }
   const log = /^ghi(?: lại)?\s+(hôm nay|ngày mai|ngày kia)\s+(?:(?:mình|tôi)\s+)?học\s+(.+?)\s+trong\s+(\d+)\s*(phút|giờ|tiếng)[.!]?$/iu.exec(text.trim());
   if (log && !attachment) {
     const date = scheduleDate(log[1]!, now);

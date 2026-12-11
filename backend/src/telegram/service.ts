@@ -656,25 +656,41 @@ export class TelegramNotificationService {
   }
 
   private async proposeCreation(chatId: string, linked: LinkedTelegramUser, text: string) {
-    if (!this.client) return;
+    const client = this.client;
+    if (!client) return;
     const now = calendarClock(linked.time_zone);
     const clock = formatClockMinute(now.minute);
+    let progress: Promise<TelegramMessage | null> | undefined;
+    const modelNeeded = () => {
+      progress = client.sendMessage({ chatId, text: 'Đang đọc nội dung để tạo đề xuất…' }).catch(() => null);
+    };
+    const respond = async (html: string, inlineKeyboard?: TelegramInlineButton[][]) => {
+      const message = await progress;
+      if (message) {
+        const edited = await client.editMessageText({ chatId, messageId: message.message_id, text: html, inlineKeyboard })
+          .catch(() => false);
+        if (edited) return;
+      }
+      await client.sendMessage({ chatId, text: html, inlineKeyboard });
+    };
     let proposal: Awaited<ReturnType<typeof prepareTelegramCreation>>;
     try {
-      proposal = await prepareTelegramCreation(this.assistantActions, this.assistantStore, linked.user_id, text, `${now.date}T${clock}:00`);
+      proposal = await prepareTelegramCreation(
+        this.assistantActions, this.assistantStore, linked.user_id, text, `${now.date}T${clock}:00`, modelNeeded,
+      );
     } catch (error) {
       const message = error instanceof HttpError || error instanceof ApplicationError ? error.message
         : 'Chưa đọc được nội dung. Hãy gửi lại /add để thử lại.';
-      await this.client.sendMessage({ chatId, text: escapeTelegramHtml(message) });
+      await respond(escapeTelegramHtml(message));
       return;
     }
     if (!proposal.draft?.creation) {
-      await this.client.sendMessage({ chatId, text: escapeTelegramHtml(proposal.reply ?? 'Chưa xác định được mục cần thêm.') });
+      await respond(escapeTelegramHtml(proposal.reply ?? 'Chưa xác định được mục cần thêm.'));
       return;
     }
     const preview = renderCreationProposal(proposal.draft, proposal.warning);
     if (preview.length > 3800) {
-      await this.client.sendMessage({ chatId, text: 'Đề xuất quá dài để hiển thị đầy đủ. Hãy rút gọn nội dung hoặc tạo mục trên LifeOS.' });
+      await respond('Đề xuất quá dài để hiển thị đầy đủ. Hãy rút gọn nội dung hoặc tạo mục trên LifeOS.');
       return;
     }
     const id = generateActionTokenId();
@@ -684,13 +700,10 @@ export class TelegramNotificationService {
       payload_json: JSON.stringify(proposal.draft.creation), applied_result: null,
       created_at: new Date(createdAt).toISOString(), expires_at: new Date(createdAt + CREATION_TTL_MS).toISOString(),
     }).execute();
-    await this.client.sendMessage({
-      chatId, text: preview,
-      inlineKeyboard: [[
+    await respond(preview, [[
         { text: 'Xác nhận', callback_data: `add:${id}:apply` },
         { text: 'Bỏ qua', callback_data: `add:${id}:discard` },
-      ]],
-    });
+    ]]);
   }
 
   private async completeLinkFromBot(code: string, message: TelegramMessage) {

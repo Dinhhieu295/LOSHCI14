@@ -27,6 +27,7 @@ export async function prepareTelegramCreation(
   userId: string,
   text: string,
   now: string,
+  onModelNeeded?: () => void,
 ): Promise<{ draft?: Draft; reply?: string; warning?: string }> {
   if (!text || text.length > 1600) return { reply: 'Gõ /add kèm nội dung cần thêm, tối đa 1.600 ký tự.' };
   if (nonCreate.test(text) || moreThanOne.test(text)) {
@@ -35,7 +36,13 @@ export async function prepareTelegramCreation(
   const request = resourceLead.test(text) ? `Thêm ${text}` : createLead.test(text) ? text : `Thêm công việc ${text}`;
   const signal = AbortSignal.timeout(25_000);
   let selectedConnection: ReturnType<typeof assistantConnection> | undefined;
-  const connection = () => selectedConnection ??= assistantConnection(userId, store);
+  const connection = () => {
+    if (!selectedConnection) {
+      onModelNeeded?.();
+      selectedConnection = assistantConnection(userId, store);
+    }
+    return selectedConnection;
+  };
   const local = await prepareLocalCreate({
     actions, userId, text: request, now, signal, connection, allowIncompleteTaskTime: true,
   });
