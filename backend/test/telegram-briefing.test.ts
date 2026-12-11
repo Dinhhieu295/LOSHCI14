@@ -212,8 +212,11 @@ test('triggers automatic pre-schedule task reminder 30 minutes before scheduled 
   assert.ok(findDueNudgeEntries(timelineItems, snapshot.now.minute + 10).some((item) => item.id === 's-rest'));
   assert.ok(!dueIds.includes('b-31'), 'task starting in 31m must not trigger yet');
   assert.ok(!dueIds.includes('t-fixed-done'), 'completed task must not trigger');
+  assert.deepEqual(findDueNudgeEntries(timelineItems, snapshot.now.minute, 45).map(({ id }) => id), ['b-30', 'b-31', 's-rest']);
+  assert.deepEqual(findDueNudgeEntries(timelineItems, 14 * 60, 0).map(({ id }) => id), ['b-30']);
 
   const nudgeMsg = buildPreSessionNudge(snapshot, due.find((item) => item.id === 'b-30'));
+  assert.equal(nudgeMsg.title, 'Nhắc trước lịch');
   assert.ok(nudgeMsg.html.includes('Bắt đầu sau <b>30 phút</b>'));
   assert.ok(nudgeMsg.html.includes('Code tính năng Telegram'));
   assert.ok(nudgeMsg.actions.some((action) => action.kind === 'done_task' && action.targetId === 't-block-30'));

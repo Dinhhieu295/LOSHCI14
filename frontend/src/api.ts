@@ -271,6 +271,7 @@ export type TelegramScenarioKind = 'morning' | 'urgent' | 'nudge' | 'evening';
 
 export interface TelegramSettings {
   botConfigured: boolean;
+  botConnectionIssue: 'missing_token' | 'missing_webhook_secret' | null;
   botUsername: string | null;
   linked: boolean;
   telegramUsername: string | null;
@@ -281,6 +282,9 @@ export interface TelegramSettings {
   eveningEnabled: boolean;
   urgentEnabled: boolean;
   nudgeEnabled: boolean;
+  morningMinute: number | null;
+  eveningMinute: number | null;
+  nudgeLeadMinutes: number;
   schedule: {
     morningMinute: number;
     eveningMinute: number;

@@ -263,6 +263,9 @@ export interface Database {
     evening_enabled: Generated<boolean>;
     urgent_enabled: Generated<boolean>;
     nudge_enabled: Generated<boolean>;
+    morning_minute: number | null;
+    evening_minute: number | null;
+    nudge_lead_minutes: Generated<number>;
     linked_at: string | null;
     updated_at: string;
   };

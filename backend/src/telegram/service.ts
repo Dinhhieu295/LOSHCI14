@@ -7,13 +7,17 @@ import {
   calendarPlanningHours,
   calendarWeekday,
   clockMinutes,
+  shiftCalendarDate,
 } from '../application/services/calendar-planner.js';
 import { config } from '../config.js';
 import { db } from '../database/index.js';
+import type { Database } from '../database/types.js';
 import type { TaskCalendarRepository } from '../infrastructure/repositories/task-calendar-repository.js';
+import type { Selectable } from 'kysely';
 import {
   buildBriefingForKind,
   computeNotificationSchedule,
+  DEFAULT_NUDGE_LEAD_MINUTES,
   escapeTelegramHtml,
   evaluateBriefing,
   findDueNudgeEntries,
@@ -35,9 +39,20 @@ const LINK_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const LINK_CODE_TTL_MS = 10 * 60 * 1000;
 const ACTION_TOKEN_TTL_MS = 48 * 60 * 60 * 1000;
 const SCHEDULER_INTERVAL_MS = 60 * 1000;
+const DEFAULT_TIME_ZONE = 'Asia/Ho_Chi_Minh';
+const DEFAULT_NOTIFICATION_FLAGS = {
+  morning_enabled: true,
+  evening_enabled: true,
+  urgent_enabled: true,
+  nudge_enabled: true,
+};
+
+type TelegramSettingsRow = Selectable<Database['telegram_settings']>;
+type BotConnectionIssue = 'missing_token' | 'missing_webhook_secret' | null;
 
 export interface TelegramSettingsResponse {
   botConfigured: boolean;
+  botConnectionIssue: BotConnectionIssue;
   botUsername: string | null;
   linked: boolean;
   telegramUsername: string | null;
@@ -48,6 +63,9 @@ export interface TelegramSettingsResponse {
   eveningEnabled: boolean;
   urgentEnabled: boolean;
   nudgeEnabled: boolean;
+  morningMinute: number | null;
+  eveningMinute: number | null;
+  nudgeLeadMinutes: number;
   schedule: ReturnType<typeof computeNotificationSchedule>;
 }
 
@@ -64,6 +82,22 @@ export interface TelegramSettingsPatch {
   eveningEnabled?: boolean;
   urgentEnabled?: boolean;
   nudgeEnabled?: boolean;
+  morningMinute?: number | null;
+  eveningMinute?: number | null;
+  nudgeLeadMinutes?: number;
+}
+
+function notificationSchedule(
+  date: string,
+  sleep: Parameters<typeof computeNotificationSchedule>[1],
+  settings?: Pick<TelegramSettingsRow, 'morning_minute' | 'evening_minute'>,
+) {
+  const schedule = computeNotificationSchedule(date, sleep);
+  return {
+    ...schedule,
+    morningMinute: settings?.morning_minute ?? schedule.morningMinute,
+    eveningMinute: settings?.evening_minute ?? schedule.eveningMinute,
+  };
 }
 
 function generateLinkCode(): string {
@@ -130,28 +164,42 @@ export class TelegramNotificationService {
     return this.resolvedBotUsername;
   }
 
+  private botConnectionIssue(): BotConnectionIssue {
+    if (!this.client) return 'missing_token';
+    if (config.NODE_ENV === 'production' && !config.TELEGRAM_POLLING && !config.TELEGRAM_WEBHOOK_SECRET) {
+      return 'missing_webhook_secret';
+    }
+    return null;
+  }
+
   async getSettings(userId: string): Promise<TelegramSettingsResponse> {
+    const botConnectionIssue = this.botConnectionIssue();
     const [row, calendarPrefs, botUsername] = await Promise.all([
       db.selectFrom('telegram_settings').selectAll().where('user_id', '=', userId).executeTakeFirst(),
       this.calendar.preferences(userId),
-      this.resolveBotUsername(),
+      botConnectionIssue ? null : this.resolveBotUsername(),
     ]);
-    const timeZone = row?.time_zone ?? 'Asia/Ho_Chi_Minh';
+    const timeZone = row?.time_zone ?? DEFAULT_TIME_ZONE;
     const linked = Boolean(row?.chat_id);
+    const preferences = row ?? DEFAULT_NOTIFICATION_FLAGS;
     const now = calendarClock(timeZone);
     return {
       botConfigured: Boolean(this.client),
+      botConnectionIssue,
       botUsername,
       linked,
       telegramUsername: row?.telegram_username ?? null,
       telegramFirstName: row?.telegram_first_name ?? null,
       linkedAt: row?.linked_at ?? null,
       timeZone,
-      morningEnabled: linked ? (row?.morning_enabled ?? false) : false,
-      eveningEnabled: linked ? (row?.evening_enabled ?? false) : false,
-      urgentEnabled: linked ? (row?.urgent_enabled ?? false) : false,
-      nudgeEnabled: linked ? (row?.nudge_enabled ?? false) : false,
-      schedule: computeNotificationSchedule(now.date, calendarPrefs?.sleep),
+      morningEnabled: preferences.morning_enabled,
+      eveningEnabled: preferences.evening_enabled,
+      urgentEnabled: preferences.urgent_enabled,
+      nudgeEnabled: preferences.nudge_enabled,
+      morningMinute: row?.morning_minute ?? null,
+      eveningMinute: row?.evening_minute ?? null,
+      nudgeLeadMinutes: row?.nudge_lead_minutes ?? DEFAULT_NUDGE_LEAD_MINUTES,
+      schedule: notificationSchedule(now.date, calendarPrefs?.sleep, row),
     };
   }
 
@@ -159,49 +207,21 @@ export class TelegramNotificationService {
     if (patch.timeZone !== undefined) {
       calendarClock(patch.timeZone);
     }
-    const existing = await db.selectFrom('telegram_settings').selectAll().where('user_id', '=', userId).executeTakeFirst();
-    const isLinked = Boolean(existing?.chat_id);
-    const wantsEnableNotification = Boolean(
-      patch.morningEnabled || patch.eveningEnabled || patch.urgentEnabled || patch.nudgeEnabled,
-    );
-    if (!isLinked && wantsEnableNotification) {
-      throw new ApplicationError(
-        'TELEGRAM_NOT_LINKED',
-        'Vui lòng kết nối tài khoản với Bot Telegram trước khi bật thông báo.',
-      );
-    }
-    const nowIso = new Date().toISOString();
-
-    if (existing) {
-      await db.updateTable('telegram_settings')
-        .set({
-          ...(patch.timeZone !== undefined ? { time_zone: patch.timeZone } : {}),
-          ...(patch.morningEnabled !== undefined ? { morning_enabled: isLinked ? patch.morningEnabled : false } : {}),
-          ...(patch.eveningEnabled !== undefined ? { evening_enabled: isLinked ? patch.eveningEnabled : false } : {}),
-          ...(patch.urgentEnabled !== undefined ? { urgent_enabled: isLinked ? patch.urgentEnabled : false } : {}),
-          ...(patch.nudgeEnabled !== undefined ? { nudge_enabled: isLinked ? patch.nudgeEnabled : false } : {}),
-          updated_at: nowIso,
-        })
-        .where('user_id', '=', userId)
-        .execute();
-    } else {
-      await db.insertInto('telegram_settings')
-        .values({
-          user_id: userId,
-          chat_id: null,
-          telegram_user_id: null,
-          telegram_username: null,
-          telegram_first_name: null,
-          time_zone: patch.timeZone ?? 'Asia/Ho_Chi_Minh',
-          morning_enabled: false,
-          evening_enabled: false,
-          urgent_enabled: false,
-          nudge_enabled: false,
-          linked_at: null,
-          updated_at: nowIso,
-        })
-        .execute();
-    }
+    const changes = {
+      ...(patch.timeZone !== undefined ? { time_zone: patch.timeZone } : {}),
+      ...(patch.morningEnabled !== undefined ? { morning_enabled: patch.morningEnabled } : {}),
+      ...(patch.eveningEnabled !== undefined ? { evening_enabled: patch.eveningEnabled } : {}),
+      ...(patch.urgentEnabled !== undefined ? { urgent_enabled: patch.urgentEnabled } : {}),
+      ...(patch.nudgeEnabled !== undefined ? { nudge_enabled: patch.nudgeEnabled } : {}),
+      ...(patch.morningMinute !== undefined ? { morning_minute: patch.morningMinute } : {}),
+      ...(patch.eveningMinute !== undefined ? { evening_minute: patch.eveningMinute } : {}),
+      ...(patch.nudgeLeadMinutes !== undefined ? { nudge_lead_minutes: patch.nudgeLeadMinutes } : {}),
+      updated_at: new Date().toISOString(),
+    };
+    await db.insertInto('telegram_settings')
+      .values({ user_id: userId, time_zone: DEFAULT_TIME_ZONE, ...DEFAULT_NOTIFICATION_FLAGS, ...changes })
+      .onConflict((conflict) => conflict.column('user_id').doUpdateSet(changes))
+      .execute();
 
     return this.getSettings(userId);
   }
@@ -209,6 +229,15 @@ export class TelegramNotificationService {
   async createLinkCode(userId: string): Promise<TelegramLinkCodeResponse> {
     if (!this.client) {
       throw new ApplicationError('TELEGRAM_NOT_CONFIGURED', 'Máy chủ chưa cấu hình bot Telegram.');
+    }
+    if (this.botConnectionIssue() === 'missing_webhook_secret') {
+      throw new ApplicationError('TELEGRAM_NOT_CONFIGURED', 'Máy chủ chưa cấu hình webhook Telegram.');
+    }
+    if (config.NODE_ENV === 'production' && !config.TELEGRAM_POLLING) {
+      const webhook = await this.client.getWebhookInfo();
+      if (!webhook.url) {
+        throw new ApplicationError('TELEGRAM_NOT_CONFIGURED', 'Bot chưa đăng ký webhook để nhận yêu cầu kết nối.');
+      }
     }
     const code = generateLinkCode();
     const now = Date.now();
@@ -243,16 +272,13 @@ export class TelegramNotificationService {
           telegram_user_id: null,
           telegram_username: null,
           telegram_first_name: null,
-          morning_enabled: false,
-          evening_enabled: false,
-          urgent_enabled: false,
-          nudge_enabled: false,
           linked_at: null,
           updated_at: nowIso,
         })
         .where('user_id', '=', userId)
         .execute();
       await trx.deleteFrom('telegram_action_tokens').where('user_id', '=', userId).execute();
+      await trx.deleteFrom('telegram_link_codes').where('user_id', '=', userId).execute();
     });
     return this.getSettings(userId);
   }
@@ -606,43 +632,18 @@ export class TelegramNotificationService {
         .where('user_id', '!=', link.user_id)
         .execute();
 
-      const existing = await trx.selectFrom('telegram_settings').select('user_id')
-        .where('user_id', '=', link.user_id).executeTakeFirst();
-
-      if (existing) {
-        await trx.updateTable('telegram_settings')
-          .set({
-            chat_id: chatId,
-            telegram_user_id: telegramUserId,
-            telegram_username: telegramUsername,
-            telegram_first_name: telegramFirstName,
-            morning_enabled: true,
-            evening_enabled: true,
-            urgent_enabled: true,
-            nudge_enabled: true,
-            linked_at: nowIso,
-            updated_at: nowIso,
-          })
-          .where('user_id', '=', link.user_id)
-          .execute();
-      } else {
-        await trx.insertInto('telegram_settings')
-          .values({
-            user_id: link.user_id,
-            chat_id: chatId,
-            telegram_user_id: telegramUserId,
-            telegram_username: telegramUsername,
-            telegram_first_name: telegramFirstName,
-            time_zone: 'Asia/Ho_Chi_Minh',
-            morning_enabled: true,
-            evening_enabled: true,
-            urgent_enabled: true,
-            nudge_enabled: true,
-            linked_at: nowIso,
-            updated_at: nowIso,
-          })
-          .execute();
-      }
+      const connection = {
+        chat_id: chatId,
+        telegram_user_id: telegramUserId,
+        telegram_username: telegramUsername,
+        telegram_first_name: telegramFirstName,
+        linked_at: nowIso,
+        updated_at: nowIso,
+      };
+      await trx.insertInto('telegram_settings')
+        .values({ user_id: link.user_id, time_zone: DEFAULT_TIME_ZONE, ...DEFAULT_NOTIFICATION_FLAGS, ...connection })
+        .onConflict((conflict) => conflict.column('user_id').doUpdateSet(connection))
+        .execute();
 
       return link;
     });
@@ -655,21 +656,10 @@ export class TelegramNotificationService {
       return;
     }
 
-    const userSettings = await db.selectFrom('telegram_settings').select('time_zone')
-      .where('user_id', '=', record.user_id).executeTakeFirst();
-
     await this.client.sendMessage({
       chatId,
-      text: [
-        '✅ <b>Liên kết thành công!</b>',
-        '',
-        'Từ bây giờ bạn có thể nhận bản tin buổi sáng, cảnh báo hạn khẩn cấp và gõ <code>/today</code> bất cứ lúc nào.',
-      ].join('\n'),
+      text: '✅ <b>Đã kết nối LifeOS.</b> Gõ <code>/today</code> để xem lịch hôm nay.',
     });
-
-    const snapshot = await this.loadSnapshot(record.user_id, userSettings?.time_zone ?? 'Asia/Ho_Chi_Minh');
-    const briefing = buildBriefingForKind(snapshot, 'morning');
-    await this.dispatchBriefingToChat(record.user_id, chatId, briefing, { completedIds: [] });
   }
 
   private async markTaskDoneForUser(userId: string, taskId: string): Promise<boolean> {
@@ -856,21 +846,13 @@ export class TelegramNotificationService {
     }
   }
 
-  private async processScheduledUser(userRow: {
-    user_id: string;
-    chat_id: string | null;
-    time_zone: string;
-    morning_enabled: boolean;
-    evening_enabled: boolean;
-    urgent_enabled: boolean;
-    nudge_enabled: boolean;
-  }) {
+  private async processScheduledUser(userRow: TelegramSettingsRow) {
     if (!userRow.chat_id) return;
     const now = calendarClock(userRow.time_zone);
     const calendarPrefs = await this.calendar.preferences(userRow.user_id);
     if (isQuietMinute(now.date, now.minute, calendarPrefs?.sleep)) return;
 
-    const schedule = computeNotificationSchedule(now.date, calendarPrefs?.sleep);
+    const schedule = notificationSchedule(now.date, calendarPrefs?.sleep, userRow);
     const snapshot = await this.loadSnapshot(userRow.user_id, userRow.time_zone);
     let sentMorningThisTick = false;
 
@@ -892,11 +874,18 @@ export class TelegramNotificationService {
     }
 
     if (userRow.nudge_enabled) {
-      const { timelineItems } = evaluateBriefing(snapshot);
-      for (const entry of findDueNudgeEntries(timelineItems, now.minute)) {
-        if (await this.recordDelivery(userRow.user_id, entry.dedupeKey, 'nudge')) {
-          const nudge = buildBriefingForKind(snapshot, 'nudge', entry);
-          await this.dispatchBriefingToChat(userRow.user_id, userRow.chat_id, nudge, { completedIds: [] });
+      const leadMinutes = userRow.nudge_lead_minutes;
+      const scopes = [snapshot];
+      if (now.minute + leadMinutes >= 1440) {
+        scopes.push({ ...snapshot, now: { date: shiftCalendarDate(now.date, 1), minute: now.minute - 1440 } });
+      }
+      for (const scope of scopes) {
+        const { timelineItems } = evaluateBriefing(scope);
+        for (const entry of findDueNudgeEntries(timelineItems, scope.now.minute, leadMinutes)) {
+          if (await this.recordDelivery(userRow.user_id, entry.dedupeKey, 'nudge')) {
+            const nudge = buildBriefingForKind(scope, 'nudge', entry);
+            await this.dispatchBriefingToChat(userRow.user_id, userRow.chat_id, nudge, { completedIds: [] });
+          }
         }
       }
     }

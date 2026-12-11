@@ -10,6 +10,7 @@ import type { TelegramUpdate } from '../telegram/client.js';
 import type { TelegramNotificationService } from '../telegram/service.js';
 
 const scenarioKindSchema = z.enum(['morning', 'urgent', 'nudge', 'evening']).default('morning');
+const optionalSendTime = z.number().int().min(0).max(1439).nullable().optional();
 
 const settingsPatchSchema = z.strictObject({
   timeZone: z.string().trim().min(1).max(100).optional(),
@@ -17,6 +18,9 @@ const settingsPatchSchema = z.strictObject({
   eveningEnabled: z.boolean().optional(),
   urgentEnabled: z.boolean().optional(),
   nudgeEnabled: z.boolean().optional(),
+  morningMinute: optionalSendTime,
+  eveningMinute: optionalSendTime,
+  nudgeLeadMinutes: z.number().int().min(0).max(120).optional(),
 });
 
 const webhookUpdateSchema = z.object({

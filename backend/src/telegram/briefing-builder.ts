@@ -776,13 +776,17 @@ export function buildUrgentAlert(snapshot: BriefingSnapshot): RenderedTelegramBr
   };
 }
 
-const NUDGE_LEAD_MINUTES = 30;
+export const DEFAULT_NUDGE_LEAD_MINUTES = 30;
 
-export function findDueNudgeEntries(timelineItems: TimelineEntry[], nowMinute: number): TimelineEntry[] {
+export function findDueNudgeEntries(
+  timelineItems: TimelineEntry[],
+  nowMinute: number,
+  leadMinutes = DEFAULT_NUDGE_LEAD_MINUTES,
+): TimelineEntry[] {
   return timelineItems.filter((entry) => {
     if (entry.completed) return false;
     const minutesLeft = entry.start - nowMinute;
-    return minutesLeft >= 0 && minutesLeft <= NUDGE_LEAD_MINUTES;
+    return minutesLeft >= 0 && minutesLeft <= leadMinutes;
   });
 }
 
@@ -820,7 +824,7 @@ export function buildPreSessionNudge(snapshot: BriefingSnapshot, targetEntry?: T
 
   return {
     kind: 'nudge',
-    title: 'Nhắc trước lịch 30 phút',
+    title: 'Nhắc trước lịch',
     html: lines.join('\n'),
     urgentCount: 0,
     timelineCount: candidate ? 1 : 0,
