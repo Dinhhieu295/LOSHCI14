@@ -27,6 +27,7 @@ export async function prepareTelegramCreation(
   userId: string,
   text: string,
   now: string,
+  timeZone: string,
   onModelNeeded?: () => void,
 ): Promise<{ draft?: Draft; reply?: string; warning?: string }> {
   if (!text || text.length > 1600) return { reply: 'Gõ /add kèm nội dung cần thêm, tối đa 1.600 ký tự.' };
@@ -44,7 +45,7 @@ export async function prepareTelegramCreation(
     return selectedConnection;
   };
   const local = await prepareLocalCreate({
-    actions, userId, text: request, now, signal, connection, allowIncompleteTaskTime: true,
+    actions, userId, text: request, now, timeZone, signal, connection, allowIncompleteTaskTime: true,
   });
   if (local) return local;
 
@@ -129,19 +130,19 @@ function formatValue(key: string, value: unknown): string {
   return String(value);
 }
 
-export function renderCreationProposal(draft: Draft, warning?: string): string {
+export function renderTelegramProposal(draft: Draft, warning?: string): string {
   const fields = Object.entries(draft.details).filter(([, value]) => isPresent(value));
   const missing = draft.fields?.filter((field) => field.required && !isPresent(field.value ?? draft.details[field.key])).map((field) =>
     labels[field.key] ?? field.key);
   const rows = fields.map(([key, value]) =>
     `• <b>${escapeTelegramHtml(labels[key] ?? key)}</b> ${escapeTelegramHtml(formatValue(key, value))}`);
   return [
-    `<b>Đề xuất thêm ${escapeTelegramHtml(draft.resource.toLocaleLowerCase('vi'))}</b>`,
+    `<b>Đề xuất ${draft.operation === 'create' ? 'thêm' : 'đổi hạn'} ${escapeTelegramHtml(draft.resource.toLocaleLowerCase('vi'))}</b>`,
     ...(draft.target && draft.target !== draft.details.title && draft.target !== draft.details.name
       ? [escapeTelegramHtml(draft.target)] : []),
     ...rows,
     ...(warning ? [`\n${escapeTelegramHtml(warning)}`] : []),
     ...(missing?.length ? [`\n<b>Còn thiếu</b> ${escapeTelegramHtml(missing.join(', '))}`] : []),
-    '\nBạn có thể gửi lại /add kèm thông tin bổ sung hoặc bấm Xác nhận.',
+    '\nBạn có thể bổ sung thông tin bằng một tin nhắn mới hoặc bấm Xác nhận.',
   ].join('\n');
 }

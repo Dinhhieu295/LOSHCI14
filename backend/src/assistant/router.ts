@@ -9,9 +9,9 @@ import { HttpError } from '../http/errors.js';
 import { requireAuth } from '../middleware/require-auth.js';
 import { workspaceFileName } from '../routes/project-resources.js';
 import { normalizeGradeName, type createAssistantActions } from './actions.js';
-import { blankCreateIntent, blankTargetIntent, completeTaskTime, prepareLocalCreate, prepareLocalUpdate, prepareTaskMove, scheduleDate } from './local-structured.js';
+import { blankCreateIntent, blankTargetIntent, completeTaskTime, prepareExamCreation, prepareLocalCreate, prepareLocalUpdate, prepareTaskMove, scheduleDate } from './local-structured.js';
 import { readTaskTime } from './task-time.js';
-import { prepareLocalCommand } from './local-commands.js';
+import { prepareDeadlineChange, prepareLocalCommand } from './local-commands.js';
 import { answerLocalQuery } from './local-queries.js';
 import { readStudySession } from './study-session.js';
 import { messageWithFile, modelText, sendModel, type AssistantFile, type AssistantTool, type ModelItem } from './provider.js';
@@ -139,10 +139,6 @@ export function createAssistantRouter(auth: AuthService, actions: Actions, send?
     } finally { active.delete(userId); }
   }
 
-  function scopeKey(scope?: z.infer<typeof scopeSchema>) {
-    return scope ? `${scope.kind}:${scope.id}` : 'global';
-  }
-
   async function extractGrades(file: AssistantFile, signal: AbortSignal, selectedConnection?: AiConnection) {
     const input = [messageWithFile('Đọc tài liệu này và trích bảng tỷ trọng điểm thành phần.', file)];
     const output = send ? await send(input, gradeInstructions, [], signal)
@@ -179,13 +175,10 @@ export function createAssistantRouter(auth: AuthService, actions: Actions, send?
     res.json(await settings(req.userId!));
   }));
   router.get('/history', asyncHandler(async (req, res) => {
-    const scope = req.query.kind || req.query.id ? scopeSchema.parse({ kind: req.query.kind, id: req.query.id }) : undefined;
-    if (scope) await actions.context(req.userId!, scope);
-    res.json({ messages: await store?.history(req.userId!, scopeKey(scope)) ?? [] });
+    res.json({ messages: await store?.history(req.userId!, 'global') ?? [] });
   }));
   router.delete('/history', asyncHandler(async (req, res) => {
-    const scope = req.query.kind || req.query.id ? scopeSchema.parse({ kind: req.query.kind, id: req.query.id }) : undefined;
-    await run(req.userId!, () => store?.clearHistory(req.userId!, scopeKey(scope)) ?? Promise.resolve());
+    await run(req.userId!, () => store?.clearHistory(req.userId!, 'global') ?? Promise.resolve());
     res.status(204).end();
   }));
 
@@ -209,14 +202,18 @@ export function createAssistantRouter(auth: AuthService, actions: Actions, send?
     const now = localDateTime(timeZone);
     await run(session.userId, async () => {
       const context = scope ? await actions.context(session.userId, scope) : undefined;
-      const key = scopeKey(scope);
+      const key = 'global';
       const attachment = file && { name: file.name, contents: Buffer.from(file.data, 'base64') };
       if (attachment && (!attachment.contents.length || attachment.contents.length > workspaceFileLimit)) {
         throw new HttpError(400, 'Tệp phải có nội dung và tối đa 10 MB.');
       }
       const recorded = attachment ? { ...lastMessage, content: `[${attachment.name}]\n${lastMessage.content}` } : lastMessage;
       const conversation = store ? [...await store.history(session.userId, key), recorded] : messages;
-      const selectedConnection = send ? undefined : await connection(session.userId);
+      let connectionError: unknown;
+      const selectedConnection = send ? undefined : await connection(session.userId).catch((error: unknown) => {
+        connectionError = error;
+        return undefined;
+      });
       const modelFile = file && attachment && attachment.contents.length <= fileLimit &&
         supportedFiles.some((mimeType) => mimeType === file.mimeType) &&
         !(file.mimeType === 'application/pdf' && (selectedConnection?.provider === 'groq' || selectedConnection?.provider === 'ollama'))
@@ -261,6 +258,23 @@ ${actions.catalog}`;
       }
       if (!reply && /^(?:tạo|thêm)[.!?]?$/iu.test(requestText)) reply = 'Bạn muốn tạo công việc, dự án, môn học hay mục nào?';
       if (!reply && !attachment && importGradeRequest.test(requestText)) reply = 'Bạn gửi tệp hoặc ảnh slide có phần tỷ trọng để mình đọc nhé.';
+      if (!reply && !attachment) {
+        const deadline = await prepareDeadlineChange(actions, session.userId, intentText, now, timeZone, context)
+          .catch((error: unknown) => {
+            if (!(error instanceof HttpError) || !['ASSISTANT_AMBIGUOUS_TARGET', 'ASSISTANT_TARGET_NOT_FOUND'].includes(error.code)) throw error;
+            reply = error.message;
+            return undefined;
+          });
+        if (deadline) {
+          drafts.push(deadline);
+          reply = proposalReply;
+        }
+        const exam = !reply && await prepareExamCreation(actions, session.userId, intentText, now, timeZone, context);
+        if (exam) {
+          drafts.push(exam.draft);
+          reply = [exam.warning, exam.reply].filter(Boolean).join(' ');
+        }
+      }
       if (!reply && !attachment) {
         const local = await prepareTaskMove(actions, session.userId, intentText, now, context)
           ?? await answerLocalQuery(actions, session.userId, requestText, now, context);
@@ -307,6 +321,7 @@ ${actions.catalog}`;
         } else if (!modelFile) {
           reply = 'Hãy gửi ảnh PNG hoặc JPG rõ phần tỷ trọng và tối đa 6 MB.';
         } else {
+          if (connectionError) throw connectionError;
           const extracted = await extractGrades(modelFile, timeout, selectedConnection);
           const evidence = [`Nguồn: ${attachment.name}`, ...extracted.components.map(({ name, weight, page, excerpt }) =>
             [`${name} · ${weight}%`, page ? `trang ${page}` : '', excerpt ? `“${excerpt}”` : ''].filter(Boolean).join(' · '))];
@@ -382,7 +397,7 @@ ${actions.catalog}`;
             if (previousReply.content === 'Bạn muốn thêm công việc vào dự án nào?') text = `${previousRequest.content}, trong dự án ${text}`;
           }
           const options = { actions, userId: session.userId, connection: selectedConnection,
-            text, now, signal: timeout, context, attachment };
+            text, now, timeZone, signal: timeout, context, attachment };
           const normalized = { ...options, text: text.replace(requestLeadIn, '') };
           const prepared = await prepareLocalCreate(normalized) ?? await prepareLocalUpdate(normalized);
           if (prepared?.draft) drafts.push(prepared.draft);
@@ -396,6 +411,7 @@ ${actions.catalog}`;
       const turnInstructions = `${instructions}
 Gọi propose_lifeos_change ngay khi biết thao tác và loại mục. Bỏ qua trường chưa biết để người dùng điền. Báo mã lý do bằng ask_lifeos_clarification khi chưa nhận ra thao tác, loại mục hoặc khi yêu cầu không được hỗ trợ.`;
       let retriedWithoutDraft = false;
+      if (!reply && connectionError) throw connectionError;
       for (let round = 0; !reply && round < 12; round += 1) {
         const output = send ? await send(input, turnInstructions, tools, timeout)
           : await sendModel(selectedConnection!, input, turnInstructions, tools, timeout);

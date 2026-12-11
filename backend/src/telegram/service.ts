@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { createAssistantActions } from '../assistant/actions.js';
+import { createAssistantActions, type Draft } from '../assistant/actions.js';
+import { prepareDeadlineChange } from '../assistant/local-commands.js';
 import { AssistantStore } from '../assistant/store.js';
 import type { AppServices } from '../application/services/index.js';
 import { ApplicationError } from '../application/errors.js';
@@ -39,7 +40,7 @@ import {
   type TelegramMessage,
   type TelegramUpdate,
 } from './client.js';
-import { prepareTelegramCreation, renderCreationProposal } from './create-proposal.js';
+import { prepareTelegramCreation, renderTelegramProposal } from './create-proposal.js';
 
 const LINK_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const LINK_CODE_TTL_MS = 10 * 60 * 1000;
@@ -58,6 +59,8 @@ const BRIEFING_COMMANDS = [
   { command: 'evening', description: 'Xem tổng kết cuối ngày' },
 ] as const;
 const ADD_COMMAND = { command: 'add', description: 'Đề xuất thêm một mục vào LifeOS' };
+const DEADLINE_COMMAND = { command: 'deadline', description: 'Đề xuất đổi hạn công việc hoặc bài tập' };
+const DEADLINE_RESOURCES = new Set(['tasks', 'project-tasks', 'assignments']);
 const DEFAULT_NOTIFICATION_FLAGS = {
   morning_enabled: true,
   evening_enabled: true,
@@ -567,6 +570,7 @@ export class TelegramNotificationService {
         ...(linked ? [] : ['<b>Sau khi liên kết</b>']),
         ...BRIEFING_COMMANDS.map(({ command, description }) => `• <code>/${command}</code> — ${description}`),
         `• <code>/${ADD_COMMAND.command}</code> — ${ADD_COMMAND.description}`,
+        `• <code>/${DEADLINE_COMMAND.command}</code> — ${DEADLINE_COMMAND.description}`,
         ...(linked ? ['• <code>/unlink</code> — Ngắt kết nối Telegram'] : []),
       ].join('\n'),
       inlineKeyboard,
@@ -620,6 +624,11 @@ export class TelegramNotificationService {
     }
     if (command === 'add') {
       await this.proposeCreation(chatId, linked, rawText.replace(/^\/add(?:@\w+)?(?:\s+|$)/i, '').trim());
+      return;
+    }
+    if (command === 'deadline' || /^(?:(?:đổi|dời|rời|chuyển|lùi|sửa|cập nhật|thay đổi)\s+(?:hạn|deadline)|gia\s+hạn)(?=\s|$)/iu.test(rawText)) {
+      const text = rawText.replace(/^\/deadline(?:@\w+)?(?:\s+|$)/i, '').trim();
+      await this.proposeDeadline(chatId, linked, text);
       return;
     }
 
@@ -676,7 +685,7 @@ export class TelegramNotificationService {
     let proposal: Awaited<ReturnType<typeof prepareTelegramCreation>>;
     try {
       proposal = await prepareTelegramCreation(
-        this.assistantActions, this.assistantStore, linked.user_id, text, `${now.date}T${clock}:00`, modelNeeded,
+        this.assistantActions, this.assistantStore, linked.user_id, text, `${now.date}T${clock}:00`, linked.time_zone, modelNeeded,
       );
     } catch (error) {
       const message = error instanceof HttpError || error instanceof ApplicationError ? error.message
@@ -688,21 +697,52 @@ export class TelegramNotificationService {
       await respond(escapeTelegramHtml(proposal.reply ?? 'Chưa xác định được mục cần thêm.'));
       return;
     }
-    const preview = renderCreationProposal(proposal.draft, proposal.warning);
+    await this.sendDraftProposal(chatId, linked, proposal.draft, respond, proposal.warning);
+  }
+
+  private async proposeDeadline(chatId: string, linked: LinkedTelegramUser, text: string) {
+    const client = this.client;
+    if (!client) return;
+    const now = calendarClock(linked.time_zone);
+    try {
+      const draft = await prepareDeadlineChange(this.assistantActions, linked.user_id, text,
+        `${now.date}T${formatClockMinute(now.minute)}:00`, linked.time_zone)
+        ?? await prepareDeadlineChange(this.assistantActions, linked.user_id, `Đổi hạn ${text}`,
+          `${now.date}T${formatClockMinute(now.minute)}:00`, linked.time_zone);
+      if (!draft?.update) {
+        await client.sendMessage({ chatId, text: 'Ghi tên task, bài tập, việc cá nhân hoặc ca làm cùng ngày mới cần đổi.' });
+        return;
+      }
+      await this.sendDraftProposal(chatId, linked, draft,
+        (html, inlineKeyboard) => client.sendMessage({ chatId, text: html, inlineKeyboard }));
+    } catch (error) {
+      const message = error instanceof HttpError || error instanceof ApplicationError ? error.message
+        : 'Chưa tạo được đề xuất đổi hạn. Hãy thử lại.';
+      await client.sendMessage({ chatId, text: escapeTelegramHtml(message) });
+    }
+  }
+
+  private async sendDraftProposal(chatId: string, linked: LinkedTelegramUser, draft: Draft,
+    respond: (html: string, inlineKeyboard?: TelegramInlineButton[][]) => Promise<unknown>, warning?: string,
+  ) {
+    const change = draft.creation ?? draft.update;
+    if (!change) return;
+    const preview = renderTelegramProposal(draft, warning);
     if (preview.length > 3800) {
       await respond('Đề xuất quá dài để hiển thị đầy đủ. Hãy rút gọn nội dung hoặc tạo mục trên LifeOS.');
       return;
     }
     const id = generateActionTokenId();
     const createdAt = Date.now();
+    const adding = change.operation === 'create';
     await db.insertInto('telegram_action_tokens').values({
-      id, user_id: linked.user_id, chat_id: chatId, action_kind: 'create_proposal', target_id: null,
-      payload_json: JSON.stringify(proposal.draft.creation), applied_result: null,
+      id, user_id: linked.user_id, chat_id: chatId, action_kind: adding ? 'create_proposal' : 'deadline_proposal', target_id: null,
+      payload_json: JSON.stringify(change), applied_result: null,
       created_at: new Date(createdAt).toISOString(), expires_at: new Date(createdAt + CREATION_TTL_MS).toISOString(),
     }).execute();
     await respond(preview, [[
-        { text: 'Xác nhận', callback_data: `add:${id}:apply` },
-        { text: 'Bỏ qua', callback_data: `add:${id}:discard` },
+        { text: 'Xác nhận', callback_data: `${adding ? 'add' : 'deadline'}:${id}:apply` },
+        { text: 'Bỏ qua', callback_data: `${adding ? 'add' : 'deadline'}:${id}:discard` },
     ]]);
   }
 
@@ -799,13 +839,13 @@ export class TelegramNotificationService {
       await this.sendRequestedCalendar(chatId, linked, retry);
       return;
     }
-    const creationChoice = /^add:([a-f0-9]{16}):(apply|discard)$/u.exec(data);
-    if ((!data.startsWith('act:') && !creationChoice) || !chatId) {
+    const proposalChoice = /^(add|deadline):([a-f0-9]{16}):(apply|discard)$/u.exec(data);
+    if ((!data.startsWith('act:') && !proposalChoice) || !chatId) {
       await this.client.answerCallbackQuery({ callbackQueryId: query.id, text: 'Thao tác không hợp lệ.' });
       return;
     }
 
-    const tokenId = creationChoice?.[1] ?? data.slice(4);
+    const tokenId = proposalChoice?.[2] ?? data.slice(4);
     const token = await db.selectFrom('telegram_action_tokens').selectAll().where('id', '=', tokenId).executeTakeFirst();
     const nowIso = new Date().toISOString();
 
@@ -826,9 +866,10 @@ export class TelegramNotificationService {
       return;
     }
 
-    if (creationChoice || token.action_kind === 'create_proposal') {
-      if (creationChoice && token.action_kind === 'create_proposal') {
-        await this.completeCreationChoice(query, token, creationChoice[2] === 'apply');
+    if (proposalChoice || token.action_kind === 'create_proposal' || token.action_kind === 'deadline_proposal') {
+      const expectedKind = proposalChoice?.[1] === 'add' ? 'create_proposal' : 'deadline_proposal';
+      if (proposalChoice && token.action_kind === expectedKind) {
+        await this.completeProposalChoice(query, token, proposalChoice[3] === 'apply');
       } else {
         await this.client.answerCallbackQuery({ callbackQueryId: query.id, text: 'Thao tác không hợp lệ.' });
       }
@@ -926,9 +967,10 @@ export class TelegramNotificationService {
     }
   }
 
-  private async completeCreationChoice(query: TelegramCallbackQuery, token: TelegramActionToken, apply: boolean) {
+  private async completeProposalChoice(query: TelegramCallbackQuery, token: TelegramActionToken, apply: boolean) {
     if (!this.client) return;
-    const result = apply ? 'Đã thêm vào LifeOS.' : 'Đã bỏ qua đề xuất.';
+    const creating = token.action_kind === 'create_proposal';
+    const result = apply ? (creating ? 'Đã thêm vào LifeOS.' : 'Đã đổi hạn trên LifeOS.') : 'Đã bỏ qua đề xuất.';
     const claim = await db.updateTable('telegram_action_tokens')
       .set({ applied_result: apply ? CREATION_PENDING : result })
       .where('id', '=', token.id).where('applied_result', 'is', null)
@@ -944,8 +986,10 @@ export class TelegramNotificationService {
     if (apply) {
       try {
         const draft = await this.assistantActions.prepare(token.user_id, JSON.parse(token.payload_json));
-        if (!draft.creation || !this.assistantActions.textCreates.has(draft.resourceKey)) {
-          throw new HttpError(400, 'Đề xuất thêm mục không hợp lệ.');
+        const valid = creating ? draft.creation && this.assistantActions.textCreates.has(draft.resourceKey)
+          : draft.update && DEADLINE_RESOURCES.has(draft.resourceKey);
+        if (!valid) {
+          throw new HttpError(400, 'Đề xuất không hợp lệ.');
         }
         await draft.apply();
       } catch (error) {
@@ -1083,7 +1127,7 @@ export class TelegramNotificationService {
         void this.runScheduledTick();
       }, SCHEDULER_INTERVAL_MS);
       this.schedulerTimer.unref?.();
-      void this.client.setPrivateChatCommands([START_COMMAND, HELP_COMMAND, ...BRIEFING_COMMANDS, ADD_COMMAND]).catch((error: unknown) => {
+      void this.client.setPrivateChatCommands([START_COMMAND, HELP_COMMAND, ...BRIEFING_COMMANDS, ADD_COMMAND, DEADLINE_COMMAND]).catch((error: unknown) => {
         console.warn('Không cập nhật được menu lệnh Telegram:', error instanceof Error ? error.message : error);
       });
     }

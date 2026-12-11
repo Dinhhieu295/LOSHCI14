@@ -1,5 +1,5 @@
 import type { Assignment, AvailabilityWindow, CalendarSleepSchedule, CalendarTime, Course, CourseGradeComponent, CourseSession, Exam, ScheduleItem, SleepHours, SleepTime, StudyPreference } from './api';
-import { parseTimeRange } from './clock';
+import { parseTimeRange, timeLabel } from './clock';
 
 export { parseTimeRange, timeLabel } from './clock';
 
@@ -91,6 +91,17 @@ export function calendarSleepTimes(date: string, sleep?: CalendarSleepSchedule |
 
 export function localDate(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+export function localDateTimeParts(value: string) {
+  const instant = value.includes('T') ? new Date(value) : undefined;
+  return instant && Number.isFinite(instant.getTime())
+    ? { date: localDate(instant), time: timeLabel(instant.getHours() * 60 + instant.getMinutes()) }
+    : { date: value.slice(0, 10), time: '' };
+}
+
+export function dateWithOptionalTime(date: string, time: string) {
+  return date && time ? new Date(`${date}T${time}:00`).toISOString() : date;
 }
 
 export function dateLabel(date: string) {

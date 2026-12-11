@@ -124,11 +124,11 @@ export function PersonalEventEditor({ initial, date, busy, errorMessage, onClose
           }} /></label>
           <label className="planning-field calendar-color">Màu sự kiện <input type="color" value={/^#[0-9a-f]{6}$/i.test(draft.color) ? draft.color : '#8a62ae'} onChange={(event) => setDraft({ ...draft, color: event.target.value })} /></label>
         </fieldset>
-        {conflict && <p className="schedule-conflict-banner" role="status">Cảnh báo trùng lịch với {conflict}. Bạn có thể đổi giờ hoặc lưu sự kiện.</p>}
+        {conflict && <p className="schedule-conflict-banner" role="status">Trùng lịch với {conflict}. Hãy chọn giờ khác.</p>}
         {(error || errorMessage) && <p className="form-error" role="alert">{error || errorMessage}</p>}
         {confirmDelete && <p role="status">Xóa sự kiện này khỏi lịch trình?</p>}
         <div className="planning-actions">
-          <button className="primary-button" disabled={busy}>{initial ? 'Lưu sự kiện' : 'Thêm vào lịch'}</button>
+          <button className="primary-button" disabled={busy || Boolean(conflict)}>{initial ? 'Lưu sự kiện' : 'Thêm vào lịch'}</button>
           {initial && <button type="button" className="soft-button" disabled={busy} onClick={() => {
             if (confirmDelete) void onDelete(initial.id);
             else setConfirmDelete(true);

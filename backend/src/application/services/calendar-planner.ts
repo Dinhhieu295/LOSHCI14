@@ -71,6 +71,18 @@ export function calendarClock(timeZone = 'Asia/Ho_Chi_Minh', now = new Date()): 
   }
 }
 
+export function calendarTimestamp(date: string, minute: number, timeZone = 'Asia/Ho_Chi_Minh') {
+  const wallTime = Date.parse(`${date}T00:00:00Z`) + minute * 60_000;
+  let instant = wallTime;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const local = calendarClock(timeZone, new Date(instant));
+    const delta = wallTime - Date.parse(`${local.date}T00:00:00Z`) - local.minute * 60_000;
+    if (!delta) return new Date(instant).toISOString();
+    instant += delta;
+  }
+  throw new ApplicationError('INVALID_CALENDAR_TIME_ZONE', 'Giờ này không tồn tại trong múi giờ đã chọn.');
+}
+
 export function clockMinutes(time: string) {
   const [hour, minute] = time.split(':').map(Number);
   return (hour ?? 0) * 60 + (minute ?? 0);

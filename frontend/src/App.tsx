@@ -870,7 +870,7 @@ export default function App() {
             <div className="top-avatar">{user.fullName.slice(0, 1).toUpperCase()}</div>
           </div>
         </header>
-        <LifeOsAssistant key={`${user.id}:${section === 'study' ? selectedCourseId ?? '' : section === 'projects' ? selectedProjectId ?? '' : ''}`}
+        <LifeOsAssistant key={user.id}
           scope={section === 'study' && selectedCourseId
             ? { kind: 'course', id: selectedCourseId, title: courses.find((course) => course.id === selectedCourseId)?.name ?? 'Môn học' }
             : section === 'projects' && selectedProjectId
@@ -891,7 +891,8 @@ export default function App() {
                 if (activeUserIdRef.current === expectedUserId) setUser(updated);
               }).catch((error: unknown) => showNotice({ message: error instanceof Error ? error.message : 'Không tải được hồ sơ.', type: 'error' }));
             } else {
-              if (['availability', 'study-feedback', 'task-blocks', 'projects', 'project-tasks', 'tasks', 'courses'].includes(resource)) {
+              if (['availability', 'study-feedback', 'task-blocks', 'projects', 'project-tasks', 'tasks', 'courses',
+                'assignments', 'course-sessions', 'schedule', 'exams'].includes(resource)) {
                 setPlanningRevision((revision) => revision + 1);
               }
               void loadData();
@@ -1041,6 +1042,7 @@ export default function App() {
               personalTasks={personalTasks}
               setSchedule={setScheduleItems}
               assignments={assignments}
+              exams={exams}
               weekDate={calendarWeek}
               onWeekChange={(week) => navigateSection('calendar', { calendarWeek: week })}
               showAvailability={calendarAvailability}
@@ -1050,6 +1052,9 @@ export default function App() {
               onOpenCourse={(courseId) => navigateSection('study', { studyTab: courseId ? 'course-schedule' : 'courses', courseId: courseId ?? null })}
               onOpenAssignment={(assignment) => navigateSection('study', {
                 studyTab: 'assignments', courseId: assignment.courseId, assignmentId: assignment.id, examId: null, noteId: null,
+              })}
+              onOpenExam={(exam) => navigateSection('study', {
+                studyTab: 'exams', courseId: exam.courseId, assignmentId: null, examId: exam.id, noteId: null,
               })}
               onAssignmentUpdated={(saved) => setAssignments((existing) =>
                 existing.map((assignment) => assignment.id === saved.id ? saved : assignment))}

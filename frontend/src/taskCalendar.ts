@@ -1,5 +1,6 @@
-import type { Assignment, CalendarTaskBlock, CalendarTime, Course, CourseSession, Project, ProjectTask, ScheduleItem, TaskCategory } from './api';
-import { localDate, parseTimeRange, type FreeDay } from './studyPlanning';
+import type { Assignment, CalendarTaskBlock, CalendarTime, Course, CourseSession, Exam, Project, ProjectTask, ScheduleItem, TaskCategory } from './api';
+import { parseClockMinutes } from './clock';
+import { localDate, localDateTimeParts, parseTimeRange, type FreeDay } from './studyPlanning';
 
 export const stepMinutes = 15;
 export const restMinutes = 15;
@@ -48,12 +49,24 @@ function fixedTaskOccurrences(task: ProjectTask, date: string): CalendarTime[] {
 
 export type CalendarEntry =
   | (CalendarTime & { id: string; kind: 'course'; title: string; courseId: string; location: string })
+  | (CalendarTime & { id: string; kind: 'exam'; title: string; exam: Exam })
   | (CalendarTime & { id: string; kind: 'personal'; title: string; event: ScheduleItem })
   | (CalendarTime & { id: string; kind: 'fixed-task'; title: string; taskId: string; done: boolean })
   | (CalendarTaskBlock & { kind: 'task' | 'suggestion'; title: string; done: boolean });
 
-export function fixedCalendarEntries(days: string[], courses: Course[], sessions: CourseSession[], events: ScheduleItem[], personalTasks: ProjectTask[]) {
+export function timedExamEntries(exams: Exam[]) {
+  return exams.flatMap((exam): (CalendarTime & { id: string; kind: 'exam'; title: string; exam: Exam })[] => {
+    const { date, time } = localDateTimeParts(exam.date);
+    const start = parseClockMinutes(time);
+    return start === undefined ? [] : [{ id: exam.id, kind: 'exam', date, start, end: start + 1, title: exam.title, exam }];
+  });
+}
+
+export function fixedCalendarEntries(days: string[], courses: Course[], sessions: CourseSession[], events: ScheduleItem[],
+  personalTasks: ProjectTask[], exams: Exam[] = [],
+) {
   const courseMap = new Map(courses.filter((course) => course.status === 'Active').map((course) => [course.id, course]));
+  const examEntries = timedExamEntries(exams);
   return days.flatMap((date): CalendarEntry[] => [
     ...sessions.flatMap((session): CalendarEntry[] => {
       const course = courseMap.get(session.courseId);
@@ -67,6 +80,7 @@ export function fixedCalendarEntries(days: string[], courses: Course[], sessions
       const range = parseTimeRange(event.time);
       return range ? [{ id: event.id, kind: 'personal', date, start: range[0], end: range[1], title: event.title, event }] : [];
     }),
+    ...examEntries.filter((exam) => exam.date === date),
     ...personalTasks.flatMap((task): CalendarEntry[] => fixedTaskOccurrences(task, date).map((occurrence) => ({
       ...occurrence, id: `fixed-${task.id}-${date}-${occurrence.start}`, kind: 'fixed-task',
       title: task.title, taskId: task.id, done: !undone(task),

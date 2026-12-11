@@ -5,7 +5,7 @@ import ClockInput from './ClockInput';
 import DurationField, { formatDuration } from './DurationField';
 import WeeklyScheduleFields, { readWeeklySlots } from './WeeklyScheduleFields';
 import { parseClockMinutes } from './clock';
-import { timeLabel, weekdays } from './studyPlanning';
+import { dateWithOptionalTime, localDateTimeParts, timeLabel, weekdays } from './studyPlanning';
 import { durationMinutes } from './taskCalendar';
 import type { CalendarTime } from './api';
 
@@ -129,6 +129,8 @@ type DraftEditorProps = {
 
 function DataDraftEditor({ change, disabled, onApply, onSkip, onTargetChange }: DraftEditorProps) {
   const fields = change.fields?.filter((field) => !hiddenDraftFields.has(field.key)) ?? [];
+  const timedField = (key: string) => (change.resourceKey === 'exams' && key === 'date') ||
+    (change.resourceKey === 'assignments' && key === 'deadline');
   const creatingCourse = change.resourceKey === 'courses' && change.operation === 'create';
   const schedule = change.details.schedule as Record<string, unknown> | undefined;
   const [withSchedule, setWithSchedule] = useState(Boolean(schedule));
@@ -139,7 +141,8 @@ function DataDraftEditor({ change, disabled, onApply, onSkip, onTargetChange }: 
     for (const field of fields) {
       const raw = String(values.get(field.key) ?? '');
       const value = field.key === 'content' ? raw : raw.trim();
-      if (value) changes[field.key] = durationTextFields.has(field.key) ? `${value}m` : field.kind === 'number' ? Number(value) : value;
+      if (value) changes[field.key] = timedField(field.key) ? dateWithOptionalTime(value, String(values.get(`${field.key}.time`) ?? ''))
+        : durationTextFields.has(field.key) ? `${value}m` : field.kind === 'number' ? Number(value) : value;
       else if (Object.hasOwn(change.details, field.key)) changes[field.key] = field.nullable || field.kind !== 'text' ? null : '';
     }
     if (creatingCourse && withSchedule) {
@@ -162,6 +165,14 @@ function DataDraftEditor({ change, disabled, onApply, onSkip, onTargetChange }: 
       </div>)}</dl>}
       {fields.map((field) => {
         const value = String(field.value ?? change.details[field.key] ?? '');
+        if (timedField(field.key)) {
+          const { date, time } = localDateTimeParts(value);
+          return <div key={field.key} className="planning-form">
+            <label className="planning-field">{labels[field.key]}<input type="date" name={field.key}
+              defaultValue={date} required={field.required} /></label>
+            <label className="planning-field">Giờ tùy chọn<ClockInput name={`${field.key}.time`} defaultValue={time} /></label>
+          </div>;
+        }
         if (durationTextFields.has(field.key) || durationNumberFields.has(field.key)) {
           return <DurationField key={field.key} name={field.key} label={labels[field.key]}
             minutes={durationTextFields.has(field.key) ? durationMinutes(value) || null : value === '' ? null : Number(value)}
@@ -344,7 +355,7 @@ export default function LifeOsAssistant({ scope, onSettings, onApplied, onInterf
   const selectedFile = attachment ?? sentFile;
   const canAnalyze = (file: File) => file.size <= 6 * 1024 * 1024 && (['image/png', 'image/jpeg'].includes(file.type)
     || (file.type === 'application/pdf' && supportsAssistantPdf(provider)));
-  const historyPath = scope ? `/assistant/history?${new URLSearchParams({ kind: scope.kind, id: scope.id })}` : '/assistant/history';
+  const historyPath = '/assistant/history';
 
   useEffect(() => {
     if (dialog.current?.open) end.current?.scrollIntoView({ block: 'nearest' });
@@ -529,7 +540,7 @@ export default function LifeOsAssistant({ scope, onSettings, onApplied, onInterf
         <header className="assistant-header">
           <div>
             <h2 id="assistant-title"><Bot size={22} /> Trợ lý LifeOS</h2>
-            <p className="assistant-context">{scope?.title ?? 'Chat chung'}</p>
+            <p className="assistant-context">Chat chung</p>
           </div>
           <button type="button" className="icon-button" aria-label="Đóng trợ lý" onClick={() => dialog.current?.close()}><X size={19} /></button>
         </header>

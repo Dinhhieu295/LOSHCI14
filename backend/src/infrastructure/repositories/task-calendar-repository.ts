@@ -51,6 +51,8 @@ export function storedFixedSlots(fixedSlot: CalendarTime | null, weeklySlotsJson
 type BusyTimeOptions = {
   ignoredBlockId?: string;
   ignoredFixedTaskId?: string;
+  ignoredStudyItem?: { kind: 'course-sessions' | 'schedule' | 'exams'; id: string };
+  fixedOnly?: boolean;
   weekly?: boolean;
   includeRest?: boolean;
 };
@@ -63,9 +65,22 @@ function overlapping(left: RepeatingTime, right: RepeatingTime) {
   return Boolean((left.weekly && right.weekly) ||
     (left.weekly && left.date <= right.date) || (right.weekly && right.date <= left.date));
 }
-function personalTime(date: string, value: string): CalendarTime | null {
+export function personalTime(date: string, value: string): CalendarTime | null {
   const range = parseTimeRange(value);
   return range ? { date, start: range[0], end: range[1] } : null;
+}
+
+export function firstWeeklySlot(day: number, startTime: string, endTime: string, from: string): CalendarTime {
+  return { date: shiftCalendarDate(from, (day - weekday(from) + 7) % 7), start: time(startTime), end: time(endTime) };
+}
+
+export function timedExam(value: string): CalendarTime | null {
+  if (!value.includes('T')) return null;
+  const examDate = new Date(value);
+  if (!Number.isFinite(examDate.getTime())) return null;
+  const { date, minute } = calendarClock(undefined, examDate);
+  // Exams currently store a start time. Reserve that minute without inferring a duration.
+  return { date, start: minute, end: minute + 1 };
 }
 
 export async function lockCalendar(trx: Transaction<Database>, userId: string) {
@@ -74,7 +89,7 @@ export async function lockCalendar(trx: Transaction<Database>, userId: string) {
 
 async function calendarBusyTimes(
   trx: Transaction<Database>, userId: string, dates: string[],
-  { ignoredBlockId, ignoredFixedTaskId, weekly = false, includeRest = false }: BusyTimeOptions = {},
+  { ignoredBlockId, ignoredFixedTaskId, ignoredStudyItem, fixedOnly = false, weekly = false, includeRest = false }: BusyTimeOptions = {},
 ): Promise<BusyTime[]> {
   const firstDate = dates[0];
   if (!firstDate) return [];
@@ -82,16 +97,23 @@ async function calendarBusyTimes(
     ? [...new Set(dates.flatMap((date) => [shiftCalendarDate(date, -1), date]))]
     : dates;
   const weekdays = [...new Set(sessionDates.map(weekday))];
-  const existing = await trx.selectFrom('task_schedule_blocks').select(blockColumns)
+  const existing = fixedOnly ? [] : await trx.selectFrom('task_schedule_blocks').select(blockColumns)
     .where('user_id', '=', userId).where((eb) => weekly
       ? eb('scheduled_date', '>=', firstDate) : eb('scheduled_date', 'in', dates)).execute();
   const sessions = await trx.selectFrom('course_sessions').innerJoin('courses', 'courses.id', 'course_sessions.course_id')
-    .select(['weekday', 'start_time', 'end_time', 'commute_minutes', 'courses.name'])
+    .select(['course_sessions.id', 'weekday', 'start_time', 'end_time', 'commute_minutes', 'courses.name'])
     .where('course_sessions.user_id', '=', userId).where('courses.status', '=', 'Active')
     .where('weekday', 'in', weekdays).execute();
-  const events = await trx.selectFrom('schedule_items').select(['schedule_date', 'time', 'title'])
+  const events = await trx.selectFrom('schedule_items').select(['id', 'schedule_date', 'time', 'title'])
     .where('user_id', '=', userId).where((eb) => weekly
       ? eb('schedule_date', '>=', firstDate) : eb('schedule_date', 'in', dates)).execute();
+  const exams = await trx.selectFrom('exams').leftJoin('courses', 'courses.id', 'exams.course_id')
+    .select(['exams.id', 'exams.date', 'exams.title'])
+    .where('exams.user_id', '=', userId)
+    .where('exams.date', '>=', shiftCalendarDate(firstDate, -1))
+    .$if(!weekly, (query) => query.where('exams.date', '<', shiftCalendarDate(dates.at(-1)!, 2)))
+    .where((eb) => eb.or([eb('courses.id', 'is', null), eb('courses.status', '=', 'Active')]))
+    .execute();
   const fixedTasks = await trx.selectFrom('tasks').select([
     'id', 'title', 'category', 'is_done', 'status', 'commute_minutes', 'weekly_slots_json',
     'fixed_date as date', 'fixed_start_minute as start', 'fixed_end_minute as end',
@@ -111,14 +133,47 @@ async function calendarBusyTimes(
       return slots.flatMap((slot) => withRest({ ...slot, weekly: recurring,
         title: `${recurring ? 'ca làm' : 'việc cố định'} ${item.title}` }, includeRest && recurring ? item.commute_minutes : 0));
     }),
-    ...sessionDates.flatMap((date) => sessions.filter((session) => session.weekday === weekday(date))
+    ...sessionDates.flatMap((date) => sessions.filter((session) =>
+      session.weekday === weekday(date) && !(ignoredStudyItem?.kind === 'course-sessions' && ignoredStudyItem.id === session.id))
       .flatMap((session) => withRest({ date, start: time(session.start_time), end: time(session.end_time),
         title: `lịch học ${session.name}` }, includeRest ? session.commute_minutes : 0))),
     ...events.flatMap((event) => {
+      if (ignoredStudyItem?.kind === 'schedule' && ignoredStudyItem.id === event.id) return [];
       const range = personalTime(event.schedule_date, event.time);
       return range ? [{ ...range, title: `sự kiện ${event.title}` }] : [];
     }),
+    ...exams.flatMap((exam) => {
+      if (ignoredStudyItem?.kind === 'exams' && ignoredStudyItem.id === exam.id) return [];
+      const slot = timedExam(exam.date);
+      if (!slot || (weekly ? slot.date < firstDate : !dates.includes(slot.date))) return [];
+      return [{ ...slot, title: `lịch thi ${exam.title}` }];
+    }),
   ];
+}
+
+export async function reserveFixedCalendar(
+  trx: Transaction<Database>, userId: string, slots: CalendarTime[],
+  options: Pick<BusyTimeOptions, 'weekly' | 'ignoredFixedTaskId' | 'ignoredStudyItem'> & {
+    restMinutes?: number;
+    convertedTaskId?: string;
+  } = {},
+  now = calendarClock(),
+) {
+  if (!slots.length) return;
+  await assertCalendarAvailable(trx, userId, slots, { ...options, fixedOnly: true });
+  const occupied = slots.flatMap((slot) =>
+    [slot, ...calendarRestAfter(slot, options.restMinutes ?? 0)].map((part) => ({ ...part, weekly: options.weekly })));
+  const blocks = await trx.selectFrom('task_schedule_blocks').select(blockColumns)
+    .where('user_id', '=', userId).where('scheduled_date', '>=', now.date)
+    .$if(!options.weekly && !options.convertedTaskId, (query) => query.where('scheduled_date', 'in',
+      [...new Set(occupied.map(({ date }) => date))])).execute();
+  const displaced = blocks.filter((block) =>
+    (block.date > now.date || block.end > now.minute) &&
+    (block.taskId === options.convertedTaskId || occupied.some((part) => overlapping(part, block))));
+  if (displaced.length) {
+    await trx.deleteFrom('task_schedule_blocks').where('user_id', '=', userId)
+      .where('id', 'in', displaced.map(({ id }) => id)).execute();
+  }
 }
 
 export async function assertCalendarAvailable(

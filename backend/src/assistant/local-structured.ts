@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import type { PlannedTaskTime } from '../application/models.js';
+import { calendarTimestamp } from '../application/services/calendar-planner.js';
 import { HttpError } from '../http/errors.js';
-import type { createAssistantActions } from './actions.js';
+import type { createAssistantActions, Draft } from './actions.js';
 import { modelText, sendModel } from './provider.js';
 import type { AiConnection } from './store.js';
 import { readCourseCreation } from './course-create.js';
@@ -18,7 +19,7 @@ export const resourceNames = [
   ['dự án', 'projects'], ['việc cá nhân', 'tasks'], ['công việc cá nhân', 'tasks'],
   ['công việc dự án', 'project-tasks'], ['lịch đi làm hằng tuần', 'tasks'], ['lịch đi làm', 'tasks'], ['ca làm', 'tasks'],
   ['công việc', 'tasks'], ['việc', 'tasks'], ['task', 'project-tasks'], ['bài tập', 'assignments'],
-  ['ghi chú', 'notes'], ['kỳ thi', 'exams'], ['sự kiện cá nhân', 'schedule'], ['sự kiện', 'schedule'],
+  ['ghi chú', 'notes'], ['kỳ thi', 'exams'], ['lịch thi', 'exams'], ['buổi thi', 'exams'], ['sự kiện cá nhân', 'schedule'], ['sự kiện', 'schedule'],
   ['buổi học', 'course-sessions'], ['ca học', 'course-sessions'], ['lịch học', 'course-sessions'], ['nhật ký tự học', 'study-logs'],
 ] as const;
 const courseResources = new Set(['assignments', 'notes', 'exams', 'course-sessions', 'study-logs']);
@@ -27,7 +28,7 @@ const normalize = (text: string) => text.normalize('NFC').trim().toLocaleLowerCa
 const cleanName = (text: string) => text.trim().replace(/[.!]$/, '').replace(/^[“"']|[”"']$/g, '').trim();
 const taskScheduleClause = /^(.+?)\s+(?:vào|lúc|từ)\s+((?:(?:lúc|từ)\s+)?(?:\d|(?:buổi|sáng|trưa|chiều|tối|ngày|hôm|mai|mốt|thứ|chủ nhật)(?=\s|[.!?]|$)).*)$/iu;
 const implicitTaskSchedule = /^(.+?)\s+(\d{1,2}(?::\d{2}|\s*(?:h(?=\d|\s|$)|giờ(?=\s|$))).+)$/iu;
-const dateFirstTaskSchedule = /^(.+?)\s+((?:(?:buổi\s+)?(?:sáng|trưa|chiều|tối)\s+)?(?:ngày\s+\S+|hôm\s+nay|thứ\s+\S+|chủ\s+nhật|mai|nay|mốt)\s+(?:lúc|vào|từ)\s+.+)$/iu;
+const dateFirstTaskSchedule = /^(.+?)\s+(?:vào\s+)?((?:(?:buổi\s+)?(?:sáng|trưa|chiều|tối)\s+)?(?:ngày\s+\S+|hôm\s+nay|thứ\s+\S+|chủ\s+nhật|mai|nay|mốt)\s+(?:lúc|vào|từ)\s+.+)$/iu;
 const implicitTaskPeriod = /^(.+?)\s+((?:buổi\s+)?(?:sáng|trưa|chiều|tối)\s+(?:nay|mai|mốt|hôm nay|ngày mai|ngày kia|ngày mốt))[.!?]?$/iu;
 const implicitTaskDay = /^(.+?)\s+(hôm nay|ngày mai|ngày kia|ngày mốt|thứ\s+[2-7]|chủ nhật)[.!?]?$/iu;
 const taskSchedule = (text: string) => dateFirstTaskSchedule.exec(text) ?? taskScheduleClause.exec(text)
@@ -90,7 +91,7 @@ const optionalFields: Record<string, RegExp> = {
 
 type StructuredOptions = {
   actions: Actions; userId: string; connection: AiConnection | (() => Promise<AiConnection>); text: string; now: string; signal: AbortSignal;
-  context?: Context; attachment?: AssistantAttachment; allowIncompleteTaskTime?: boolean;
+  context?: Context; attachment?: AssistantAttachment; allowIncompleteTaskTime?: boolean; timeZone?: string;
 };
 
 async function extractFields(options: StructuredOptions, properties: Record<string, Record<string, unknown>>, instructions: string) {
@@ -146,13 +147,53 @@ export async function findWorkspace(actions: Actions, userId: string, kind: Work
     : 'Chưa xác định được dự án. Hãy ghi rõ tên dự án.');
 }
 
-export async function prepareLocalCreate(options: StructuredOptions) {
+const examRequest = /^(?:thêm|tạo|đặt)\s+(?:lịch thi|kỳ thi|buổi thi)(?:\s*:\s*|\s+|$)(.*)$/iu;
+const examKinds: Record<string, string> = { 'giữa kỳ': 'Midterm', 'cuối kỳ': 'Final', 'kiểm tra': 'Quiz', quiz: 'Quiz', 'chứng chỉ': 'Certification' };
+const examKindPattern = /^(giữa kỳ|cuối kỳ|kiểm tra|quiz|chứng chỉ)(?=\s|$)/iu;
+
+export async function prepareExamCreation(
+  actions: Actions, userId: string, text: string, now: string, timeZone?: string, context?: Context,
+) {
+  const request = examRequest.exec(text.trim());
+  if (!request || groupedRequest.test(text)) return undefined;
+  const body = request[1]!.trim().replace(/\bvào\s+lúc\s+/giu, 'lúc ');
+  const standaloneTime = readTaskTime(body, now);
+  const scheduled = 'slot' in standaloneTime ? undefined : taskSchedule(body);
+  const time = scheduled ? readTaskTime(scheduled[2]!, now) : standaloneTime;
+  const subject = ('slot' in standaloneTime ? '' : scheduled?.[1] ?? body).trim().replace(/[,\s]+$/u, '');
+  const kind = examKindPattern.exec(subject)?.[1];
+  const subjectWithoutKind = kind ? subject.slice(kind.length).trim() : subject;
+  const course = /^(?:(.*?)\s+(?:môn|cho môn|của môn)\s+|môn\s+)(.+)$/iu.exec(subjectWithoutKind);
+  const courseName = course?.[2] ? cleanName(course[2]) : undefined;
+  const title = cleanName(course ? course[1] || `Thi ${kind ? normalize(kind) + ' ' : ''}${courseName}` : subject);
+  const type = kind ? examKinds[normalize(kind)] : undefined;
+  let courseId = courseName && /^này$/iu.test(courseName) && context?.kind === 'course' ? context.id : undefined;
+  if (courseName && !/^này$/iu.test(courseName)) {
+    courseId = await findWorkspace(actions, userId, 'course', courseName).catch((error: unknown) => {
+      if (!(error instanceof HttpError) || error.status !== 400) throw error;
+      return undefined;
+    });
+  }
+  const slot = 'slot' in time ? time.slot : undefined;
+  const date = slot?.date && (slot.start === undefined ? slot.date : calendarTimestamp(slot.date, slot.start, timeZone));
+  const draft = await actions.prepare(userId, { resource: 'exams', operation: 'create', data: {
+    ...(title ? { title } : {}), ...(type ? { type } : {}), ...(courseId ? { courseId } : {}), ...(date ? { date } : {}),
+  } });
+  return { draft, reply: 'Bạn có thể bổ sung thông tin lịch thi trên đề xuất rồi bấm Áp dụng.',
+    ...(courseName && !courseId ? { warning: `Chưa tìm thấy môn ${courseName}. Hãy chọn môn trên đề xuất.` } : {}) };
+}
+
+export async function prepareLocalCreate(options: StructuredOptions): Promise<{ draft?: Draft; reply: string; warning?: string } | undefined> {
   const { actions, userId, text, now, context, attachment } = options;
   const blank = !attachment && blankCreateIntent(text);
   if (blank) return { draft: await actions.prepare(userId, blank, context), reply: draftReply };
   const course = !attachment && readCourseCreation(text, now);
   if (course) {
     return { draft: await actions.prepare(userId, { resource: 'courses', operation: 'create', data: course }, context), reply: draftReply };
+  }
+  if (!attachment) {
+    const exam = await prepareExamCreation(actions, userId, text, now, options.timeZone, context);
+    if (exam) return exam;
   }
   const log = /^ghi(?: lại)?\s+(hôm nay|ngày mai|ngày kia)\s+(?:(?:mình|tôi)\s+)?học\s+(.+?)\s+trong\s+(\d+)\s*(phút|giờ|tiếng)[.!]?$/iu.exec(text.trim());
   if (log && !attachment) {
@@ -193,19 +234,6 @@ export async function prepareLocalCreate(options: StructuredOptions) {
     const note = /^(?:cho|trong|vào) môn(?: học)? này\s*:\s*(.+)$/iu.exec(tail)?.[1];
     if (note) return { draft: await actions.prepare(userId, { resource, operation: 'create',
       data: { title: cleanName(note).slice(0, 200), content: note, date: now.slice(0, 10), courseId: context.id } }, context), reply: approve };
-  }
-  if (resource === 'exams') {
-    const exam = /^(giữa kỳ|cuối kỳ|kiểm tra)\s+môn(?: học)?\s+(.+?)\s+vào\s+(.+)$/iu.exec(tail);
-    if (exam) {
-      const [, kind, course, day] = exam;
-      const type = { 'giữa kỳ': 'Midterm', 'cuối kỳ': 'Final', 'kiểm tra': 'Quiz' }[normalize(kind!)];
-      const date = scheduleDate(day!, now);
-      if (date) {
-        const courseId = await findWorkspace(actions, userId, 'course', cleanName(course!));
-        return { draft: await actions.prepare(userId, { resource, operation: 'create',
-          data: { title: `Thi ${normalize(kind!)}`, type, date, courseId } }, context), reply: approve };
-      }
-    }
   }
   if (resource === 'course-sessions') {
     const { course, data } = readStudySession(tail, now);

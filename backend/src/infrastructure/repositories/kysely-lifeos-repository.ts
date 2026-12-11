@@ -6,8 +6,9 @@ import type {
 } from '../../application/models.js';
 import type { LifeOsRepositories, TaskScope } from '../../application/ports/repositories.js';
 import { ApplicationError } from '../../application/errors.js';
+import { calendarClock, shiftCalendarDate, type CalendarClock } from '../../application/services/calendar-planner.js';
 import type { Database } from '../../database/types.js';
-import { assertCalendarAvailable, lockCalendar, storedFixedSlots } from './task-calendar-repository.js';
+import { firstWeeklySlot, lockCalendar, personalTime, reserveFixedCalendar, storedFixedSlots, timedExam } from './task-calendar-repository.js';
 
 const studyResources = {
   courses: { table: 'courses', fields: { name: 'name', code: 'code', instructor: 'instructor', credits: 'credits', semester: 'semester', progress: 'progress', score10: 'score10', grade: 'grade', gradeComponents: 'grade_components_json', attendance: 'attendance', absences: 'absences', studyHours: 'study_hours', aimStudyHours: 'aim_study_hours', color: 'color', status: 'status' } },
@@ -29,6 +30,34 @@ const fixedSlotValues = (slot?: CalendarTime | null) => ({
   fixed_end_minute: slot?.end ?? null,
 });
 const sortSlots = (slots: CalendarTime[]) => [...slots].sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
+
+type FixedStudyResource = 'course-sessions' | 'schedule' | 'exams';
+function isFixedStudyResource(resource: StudyResourceName): resource is FixedStudyResource {
+  return resource === 'course-sessions' || resource === 'schedule' || resource === 'exams';
+}
+
+async function reserveStudyTime(
+  trx: Transaction<Database>, userId: string, kind: FixedStudyResource, item: Record<string, unknown>, now: CalendarClock,
+) {
+  if (typeof item.courseId === 'string') {
+    const course = await trx.selectFrom('courses').select('status').where('id', '=', item.courseId)
+      .where('user_id', '=', userId).executeTakeFirst();
+    if (course?.status !== 'Active') return;
+  }
+  const weekly = kind === 'course-sessions';
+  const date = typeof item.date === 'string' ? item.date : '';
+  let slot = weekly ? firstWeeklySlot(Number(item.weekday), String(item.startTime), String(item.endTime), now.date)
+    : kind === 'exams' ? timedExam(date) : personalTime(date, String(item.time ?? ''));
+  if (!slot) return;
+  if (slot.start >= slot.end) throw new ApplicationError('CALENDAR_CONFLICT', 'Giờ kết thúc phải sau giờ bắt đầu.');
+  if (weekly && slot.date === now.date && slot.end <= now.minute) {
+    slot = firstWeeklySlot(Number(item.weekday), String(item.startTime), String(item.endTime), shiftCalendarDate(now.date, 1));
+  }
+  await reserveFixedCalendar(trx, userId, [slot], {
+    weekly, restMinutes: weekly ? Number(item.commuteMinutes ?? 0) : 0,
+    ...(typeof item.id === 'string' ? { ignoredStudyItem: { kind, id: item.id } } : {}),
+  }, now);
+}
 
 function mapAccount(row: Record<string, any>): AccountUser {
   return {
@@ -242,7 +271,8 @@ export class KyselyLifeOsRepository implements LifeOsRepositories {
       await db.transaction().execute(async (trx) => {
         await lockCalendar(trx, scope.personalUserId);
         if (!input.isDone || row.category !== 'employment') {
-          await assertCalendarAvailable(trx, scope.personalUserId, slots, { weekly });
+          await reserveFixedCalendar(trx, scope.personalUserId, slots, { weekly, restMinutes: row.commute_minutes },
+            calendarClock(undefined, new Date(now)));
         }
         await trx.insertInto('tasks').values(row).execute();
       });
@@ -326,15 +356,15 @@ export class KyselyLifeOsRepository implements LifeOsRepositories {
           throw new ApplicationError('WEEKLY_TIME_REQUIRED', 'Chọn ngày bắt đầu và khung giờ cho lịch hằng tuần.');
         }
         if (nextSlot) {
-          if (!current.fixed_date) {
-            const booked = await trx.selectFrom('task_schedule_blocks').select('id').where('task_id', '=', taskId).executeTakeFirst();
-            if (booked) throw new ApplicationError('CALENDAR_CONFLICT', 'Hãy trả các phiên đã xếp của việc này về hàng đợi trước khi đặt giờ cố định.');
-          }
           const wasPaused = Boolean(current.is_done) || current.status === 'done';
           const paused = patch.isDone ?? wasPaused;
-          const changed = JSON.stringify(nextSlots) !== JSON.stringify(currentSlots) || nextCategory !== current.category;
+          const restMinutes = weekly ? commuteMinutes ?? current.commute_minutes : 0;
+          const changed = JSON.stringify(nextSlots) !== JSON.stringify(currentSlots) || nextCategory !== current.category ||
+            (weekly && restMinutes !== current.commute_minutes);
           if ((!weekly || !paused) && (changed || (weekly && wasPaused))) {
-            await assertCalendarAvailable(trx, scope.personalUserId, nextSlots, { weekly, ignoredFixedTaskId: taskId });
+            await reserveFixedCalendar(trx, scope.personalUserId, nextSlots, {
+              weekly, restMinutes, ignoredFixedTaskId: taskId, convertedTaskId: current.fixed_date ? undefined : taskId,
+            }, calendarClock(undefined, new Date(now)));
           }
         }
         const row = await update(trx);
@@ -430,7 +460,7 @@ export class KyselyLifeOsRepository implements LifeOsRepositories {
       const row = await (connection as any).insertInto(definition.table).values(values).returningAll().executeTakeFirstOrThrow();
       return mapStudyItem(resource, row);
     };
-    if (resource === 'courses' || resource === 'course-sessions' || (resource === 'assignments' && Array.isArray(item.dependencies) && item.dependencies.length)) {
+    if (resource === 'courses' || isFixedStudyResource(resource) || (resource === 'assignments' && Array.isArray(item.dependencies) && item.dependencies.length)) {
       return db.transaction().execute(async (trx) => {
         await lockCalendar(trx, userId);
         if (resource === 'courses') {
@@ -442,9 +472,11 @@ export class KyselyLifeOsRepository implements LifeOsRepositories {
         else if (resource === 'assignments') {
           await this.checkAssignmentDependencies(trx, userId, typeof item.courseId === 'string' ? item.courseId : null, id, item.dependencies as string[]);
         }
+        if (isFixedStudyResource(resource)) await reserveStudyTime(trx, userId, resource, item, calendarClock(undefined, new Date(now)));
         const saved = await create(trx);
         if (resource === 'courses' && firstSession) {
           const session = firstSession.data;
+          await reserveStudyTime(trx, userId, 'course-sessions', { ...session, courseId: id }, calendarClock(undefined, new Date(now)));
           await trx.insertInto('course_sessions').values({
             id: firstSession.id, user_id: userId, course_id: id, created_at: now, updated_at: now,
             weekday: Number(session.weekday), start_time: String(session.startTime), end_time: String(session.endTime),
@@ -470,10 +502,15 @@ export class KyselyLifeOsRepository implements LifeOsRepositories {
         .where('user_id', '=', userId).returningAll().executeTakeFirst();
       return row ? mapStudyItem(resource, row) : undefined;
     };
-    if (resource === 'course-sessions') {
+    if (isFixedStudyResource(resource)) {
+      const timingFields = resource === 'course-sessions' ? ['courseId', 'weekday', 'startTime', 'endTime', 'commuteMinutes']
+        : resource === 'exams' ? ['courseId', 'date'] : ['date', 'time'];
+      if (!timingFields.some((field) => field in patch)) return update(db);
       return db.transaction().execute(async (trx) => {
         await lockCalendar(trx, userId);
-        return update(trx);
+        const updated = await update(trx);
+        if (updated) await reserveStudyTime(trx, userId, resource, updated, calendarClock(undefined, new Date(now)));
+        return updated;
       });
     }
     if (resource === 'courses' && ('status' in patch || 'name' in patch || 'code' in patch)) {
@@ -483,7 +520,18 @@ export class KyselyLifeOsRepository implements LifeOsRepositories {
           name: typeof patch.name === 'string' ? patch.name : undefined,
           code: typeof patch.code === 'string' ? patch.code : undefined,
         }, id, trx);
-        return update(trx);
+        const previous = patch.status === 'Active'
+          ? await trx.selectFrom('courses').select('status').where('id', '=', id).where('user_id', '=', userId).executeTakeFirst()
+          : undefined;
+        const updated = await update(trx);
+        if (updated && previous && previous.status !== 'Active') {
+          const clock = calendarClock(undefined, new Date(now));
+          const sessions = await trx.selectFrom('course_sessions').selectAll().where('course_id', '=', id).where('user_id', '=', userId).execute();
+          const exams = await trx.selectFrom('exams').selectAll().where('course_id', '=', id).where('user_id', '=', userId).execute();
+          for (const session of sessions) await reserveStudyTime(trx, userId, 'course-sessions', mapStudyItem('course-sessions', session), clock);
+          for (const exam of exams) await reserveStudyTime(trx, userId, 'exams', mapStudyItem('exams', exam), clock);
+        }
+        return updated;
       });
     }
     if (resource !== 'assignments' || (!('courseId' in patch) && !('dependencies' in patch))) return update(db);

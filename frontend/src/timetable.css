@@ -68,6 +68,7 @@
   --calendar-line-step: calc(var(--calendar-hour) / 4);
 }
 .calendar-page [data-kind='course'] { --entry-accent: #4873a3; --entry-bg: #eaf2fb; --entry-text: #20456b; }
+.calendar-page [data-kind='exam'] { --entry-accent: #9d5940; --entry-bg: #faeae2; --entry-text: #743421; }
 .calendar-page [data-kind='personal'] { --entry-accent: #8a62ae; --entry-bg: #f2eafb; --entry-text: #513171; }
 .calendar-page [data-kind='fixed-task'] { --entry-accent: #1d817a; --entry-bg: #e3f3ef; --entry-text: #20514d; }
 .calendar-page [data-kind='task'] { --entry-accent: #43835c; --entry-bg: #e6f4e9; --entry-text: #234e36; }
@@ -78,6 +79,7 @@
 .calendar-sleep-range, .calendar-rest-range { position: absolute; inset-inline: 0; background: var(--entry-bg); pointer-events: none; }
 .calendar-rest-range { border-block: 1px dashed var(--entry-accent); }
 :root[data-theme='dark'] .calendar-page [data-kind='course'] { --entry-accent: #8cb6e1; --entry-bg: #223747; --entry-text: #d2e6ff; }
+:root[data-theme='dark'] .calendar-page [data-kind='exam'] { --entry-accent: #ec9877; --entry-bg: #47312b; --entry-text: #ffded3; }
 :root[data-theme='dark'] .calendar-page [data-kind='personal'] { --entry-accent: #c39be6; --entry-bg: #392c48; --entry-text: #eedfff; }
 :root[data-theme='dark'] .calendar-page [data-kind='fixed-task'] { --entry-accent: #76c9bd; --entry-bg: #24403c; --entry-text: #d1f3ec; }
 :root[data-theme='dark'] .calendar-page [data-kind='task'] { --entry-accent: #81bf92; --entry-bg: #273f30; --entry-text: #d8f4e0; }

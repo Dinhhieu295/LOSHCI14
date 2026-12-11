@@ -42,7 +42,7 @@ import { CalendarDialog } from './CalendarEditors';
 import AssignmentEditor, { assignmentReminderKey } from './AssignmentEditor';
 import { CourseAssessment } from './CourseAssessment';
 import { ProjectDocuments } from './ProjectResources';
-import { compareAssignmentDeadlines, courseLetterGrade } from './studyPlanning';
+import { compareAssignmentDeadlines, courseLetterGrade, dateWithOptionalTime, localDateTimeParts } from './studyPlanning';
 
 export type StudyTab = 'courses' | 'assignments' | 'exams' | 'notes' | 'time' | 'recommendations' | 'documents' | 'course-schedule';
 
@@ -100,6 +100,7 @@ type ExamDraft = {
   title: string;
   courseId: string;
   date: string;
+  time: string;
   type: 'Quiz' | 'Midterm' | 'Final' | 'Certification';
   weight: string;
   prepProgress: string;
@@ -140,6 +141,7 @@ const emptyExam = (): ExamDraft => ({
   title: '',
   courseId: '',
   date: todayString(),
+  time: '',
   type: 'Midterm',
   weight: '30',
   prepProgress: '0',
@@ -789,7 +791,7 @@ export default function StudyPage({
     const payload = {
       title: examDraft.title.trim(),
       courseId: workspaceId || examDraft.courseId || null,
-      date: examDraft.date,
+      date: dateWithOptionalTime(examDraft.date, examDraft.time),
       type: examDraft.type,
       weight,
       prepProgress,
@@ -827,7 +829,7 @@ export default function StudyPage({
     setExamDraft({
       title: exam.title,
       courseId: exam.courseId ?? '',
-      date: exam.date.slice(0, 10),
+      ...localDateTimeParts(exam.date),
       type: exam.type,
       weight: String(exam.weight ?? 0),
       prepProgress: String(exam.prepProgress ?? 0),
@@ -1602,6 +1604,9 @@ export default function StudyPage({
                   onChange={(e) => setExamDraft({ ...examDraft, date: e.target.value })}
                   required
                 />
+              </label>
+              <label>Giờ thi (tùy chọn)
+                <ClockInput value={examDraft.time} onTimeChange={(time) => setExamDraft((current) => ({ ...current, time }))} />
               </label>
               <label>
                 Loại kỳ thi

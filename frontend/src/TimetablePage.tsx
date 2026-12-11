@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Flag, GripVertical, Lightbulb, Plus, SlidersHorizontal } from 'lucide-react';
 import {
   api, type Assignment, type AvailabilityWindow, type CalendarBlockUpdate, type CalendarPreferenceSettings, type CalendarSuggestion, type CalendarTaskBlock, type CalendarTaskInput, type CalendarTime, type Course,
-  type CourseSession, type NoticeHandler, type PlanningSettings, type Project, type ProjectTask, type ScheduleItem,
+  type CourseSession, type Exam, type NoticeHandler, type PlanningSettings, type Project, type ProjectTask, type ScheduleItem,
 } from './api';
 import { CalendarDialog, PersonalEventEditor, TaskSlotEditor, type PersonalDraft } from './CalendarEditors';
 import CalendarAvailability from './CalendarAvailability';
@@ -11,7 +11,7 @@ import ProjectTaskEditor from './ProjectTaskEditor';
 import { allDayAvailability, calendarSleepTimes, dateLabel, defaultAvailability, getFreeDays, localDate, parseTimeRange, timeLabel, weekdays } from './studyPlanning';
 import {
   buildQueue, calendarRestTimes, collectWork, dateOf, datesFrom, durationMinutes, fixedCalendarEntries, fixedTaskTimes, layoutDay, occupiedMinutes, overlaps, plannedBounds, queueSessionMinutes, roundTime,
-  shiftDate, startOfWeek, stepMinutes, undone, weekdayOf, workCategoryLabels,
+  shiftDate, startOfWeek, stepMinutes, timedExamEntries, undone, weekdayOf, workCategoryLabels,
   type CalendarEntry, type QueueItem, type WorkItem,
 } from './taskCalendar';
 import { useCalendarDrag, type DragSource, type DragTarget } from './useCalendarDrag';
@@ -26,6 +26,7 @@ interface Props {
   tasksByProject: Record<string, ProjectTask[]>;
   personalTasks: ProjectTask[];
   assignments: Assignment[];
+  exams: Exam[];
   setSchedule: Dispatch<SetStateAction<ScheduleItem[]>>;
   planningRevision: number;
   weekDate: string | null;
@@ -37,6 +38,7 @@ interface Props {
   onOpenCourse: (courseId?: string) => void;
   onOpenTask: (projectId: string | null, taskId: string) => void;
   onOpenAssignment: (assignment: Assignment) => void;
+  onOpenExam: (exam: Exam) => void;
   onAssignmentUpdated: (assignment: Assignment) => void;
   onTaskUpdated: (task: ProjectTask) => void;
 }
@@ -46,6 +48,7 @@ type Editor =
   | { kind: 'work'; taskId: string }
   | { kind: 'personal'; event?: ScheduleItem }
   | { kind: 'deadlines'; date: string };
+type DeadlineItem = { id: string; title: string; context: string; completed?: boolean; work?: WorkItem; exam?: Exam };
 
 const pixelsPerHour = 48;
 const pixelsPerMinute = pixelsPerHour / 60;
@@ -66,8 +69,8 @@ function queueStatus({ task, remaining, hasScheduledTime }: QueueItem) {
   return durationMinutes(task.estimate) ? 'Đã xếp đủ giờ' : 'Đã xếp giờ';
 }
 
-export default function TimetablePage({ courses, sessions, schedule, projects, tasksByProject, personalTasks, assignments, setSchedule, onNotice,
-  onOpenCourse, onOpenTask, onOpenAssignment, onAssignmentUpdated, onTaskUpdated,
+export default function TimetablePage({ courses, sessions, schedule, projects, tasksByProject, personalTasks, assignments, exams, setSchedule, onNotice,
+  onOpenCourse, onOpenTask, onOpenAssignment, onOpenExam, onAssignmentUpdated, onTaskUpdated,
   weekDate, onWeekChange, showAvailability, onAvailabilityChange, onEditPreferences, planningRevision }: Props) {
   const [now, setNow] = useState(() => new Date());
   const today = localDate(now);
@@ -113,22 +116,31 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
   const work = useMemo(() => collectWork(projects, tasksByProject, personalTasks, assignments, courses),
     [projects, tasksByProject, personalTasks, assignments, courses]);
   const tasks = useMemo(() => new Map(work.map((item) => [item.task.id, item])), [work]);
+  const activeExams = useMemo(() => exams.filter((exam) =>
+    !exam.courseId || courses.some((course) => course.id === exam.courseId && course.status === 'Active')), [exams, courses]);
+  const timedExams = useMemo(() => timedExamEntries(activeExams), [activeExams]);
   const deadlines = useMemo(() => {
-    const grouped = new Map<string, WorkItem[]>();
+    const grouped = new Map<string, DeadlineItem[]>();
     for (const item of work) {
       if (!item.task.dueDate || item.task.fixedSlot) continue;
       const day = grouped.get(item.task.dueDate) ?? [];
-      day.push(item);
+      day.push({ id: item.task.id, title: item.task.title, context: item.group.title, completed: !undone(item.task), work: item });
       grouped.set(item.task.dueDate, day);
     }
+    for (const exam of activeExams) {
+      if (exam.date.includes('T')) continue;
+      const day = grouped.get(exam.date) ?? [];
+      day.push({ id: exam.id, title: exam.title, context: 'Kỳ thi', exam });
+      grouped.set(exam.date, day);
+    }
     for (const day of grouped.values()) {
-      day.sort((a, b) => Number(undone(b.task)) - Number(undone(a.task)) || a.task.title.localeCompare(b.task.title, 'vi'));
+      day.sort((a, b) => Number(Boolean(a.completed)) - Number(Boolean(b.completed)) || a.title.localeCompare(b.title, 'vi'));
     }
     return grouped;
-  }, [work]);
+  }, [work, activeExams]);
   const days = useMemo(() => datesFrom(week), [week]);
-  const fixed = useMemo(() => fixedCalendarEntries(days, courses, sessions, schedule, personalTasks),
-    [days, courses, sessions, schedule, personalTasks]);
+  const fixed = useMemo(() => fixedCalendarEntries(days, courses, sessions, schedule, personalTasks, activeExams),
+    [days, courses, sessions, schedule, personalTasks, activeExams]);
   const appointments = useMemo(() => fixedTaskTimes(personalTasks, days), [personalTasks, days]);
   const taskEntries: CalendarEntry[] = (blocks ?? []).filter((block) => days.includes(block.date)).flatMap((block) => {
     const task = tasks.get(block.taskId)?.task;
@@ -148,7 +160,7 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
   for (const block of preview ?? []) {
     previewDays.set(block.date, (previewDays.get(block.date) ?? 0) + block.end - block.start);
   }
-  const previewFixed = fixedCalendarEntries([...previewDays.keys()], courses, sessions, schedule, personalTasks);
+  const previewFixed = fixedCalendarEntries([...previewDays.keys()], courses, sessions, schedule, personalTasks, activeExams);
   const booked = [...(blocks ?? []), ...previewFixed];
   let extraMinutes = 0;
   if (suggestionDailyMinutes !== undefined) {
@@ -192,12 +204,12 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
     }
   };
 
-  const conflictFor = (target: CalendarTime, ignoreId?: string, includeRest = true) =>
-    [...fixedCalendarEntries([target.date], courses, sessions, schedule, personalTasks),
-      ...(includeRest ? calendarRestTimes([target.date], activeSessions, personalTasks) : []),
-      ...[...(blocks ?? []), ...(preview ?? [])].map((block) => ({
+  const conflictFor = (target: CalendarTime, ignoreId?: string, fixedOnly = false) =>
+    [...fixedCalendarEntries([target.date], courses, sessions, schedule, personalTasks, activeExams),
+      ...(fixedOnly ? [] : calendarRestTimes([target.date], activeSessions, personalTasks)),
+      ...(fixedOnly ? [] : [...(blocks ?? []), ...(preview ?? [])].map((block) => ({
       ...block, title: tasks.get(block.taskId)?.task.title ?? 'phiên làm việc đã xếp',
-    }))].find((entry) => entry.id !== ignoreId && overlaps(entry, target))?.title;
+    })))].find((entry) => entry.id !== ignoreId && overlaps(entry, target))?.title;
 
   const saveBlocks = async (incoming: CalendarTaskInput[]) => {
     const saved = await api<CalendarTaskBlock[]>(workRoute, { method: 'POST', body: JSON.stringify({ blocks: incoming }) });
@@ -333,6 +345,7 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
   const openEntry = (entry: CalendarEntry) => {
     setOperationError('');
     if (entry.kind === 'course') onOpenCourse(entry.courseId);
+    if (entry.kind === 'exam') onOpenExam(entry.exam);
     if (entry.kind === 'personal') setEditor({ kind: 'personal', event: entry.event });
     if (entry.kind === 'fixed-task') onOpenTask(null, entry.taskId);
     if (entry.kind === 'task') setEditor({ kind: 'task', taskId: entry.taskId, block: entry, initial: entry });
@@ -344,6 +357,9 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
         method: id ? 'PATCH' : 'POST', body: JSON.stringify(draft),
       });
       setSchedule((existing) => id ? existing.map((item) => item.id === id ? saved : item) : [...existing, saved]);
+      setAttempt((value) => value + 1);
+      setPreview(null);
+      setDependencyWarning('');
     })) {
       setEditor(null);
       if (!days.includes(draft.date)) onWeekChange(localDate(startOfWeek(dateOf(draft.date))));
@@ -378,8 +394,11 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
     setFourWeeks(false);
     moveWeek(dateOf(date));
   };
-  const openDeadlinesTask = ({ task, group, assignment }: WorkItem) =>
-    assignment ? onOpenAssignment(assignment) : onOpenTask(group.id, task.id);
+  const openDeadline = ({ work: item, exam }: DeadlineItem) => {
+    if (exam) onOpenExam(exam);
+    else if (item?.assignment) onOpenAssignment(item.assignment);
+    else if (item) onOpenTask(item.group.id, item.task.id);
+  };
   const saveAvailability = (windows: AvailabilityWindow[]) => run('Đã lưu khung giờ rảnh.', async () => {
     await api<void>('/planning/availability', { method: 'PUT', body: JSON.stringify({ windows }) });
     setAvailability(windows);
@@ -445,7 +464,7 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
 
       {fourWeeks ? (
         <CalendarWeeks start={week} today={today} deadlines={deadlines} sessions={activeSessions}
-          appointments={fixedTaskTimes(personalTasks, datesFrom(week, 28))} blocks={blocks ?? []}
+          appointments={[...fixedTaskTimes(personalTasks, datesFrom(week, 28)), ...timedExams]} blocks={blocks ?? []}
           suggestions={preview ?? []} onChoose={jumpToDate} />
       ) : <div className="calendar-layout" data-queue-collapsed={queueCollapsed || undefined}>
         <aside data-calendar-queue className={`panel calendar-queue${drag?.block || drag?.draftId ? ' calendar-drop-ready' : ''}`} aria-label="Hàng đợi công việc">
@@ -497,6 +516,7 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
         <section className={`panel calendar-board${drag ? ' calendar-dragging' : ''}`} aria-label="Lịch theo tuần"
           style={{ '--calendar-hour': `${pixelsPerHour}px` } as CSSProperties}>
           <div className="calendar-legend"><span data-kind="course">Lớp học cố định</span><span data-kind="personal">Cá nhân</span>
+            {activeExams.length > 0 && <span data-kind="exam">Kỳ thi</span>}
             {preferences?.sleep && <span data-kind="sleep">Giờ ngủ và khoảng đệm</span>}
             {appointments.length > 0 && <span data-kind="fixed-task">Việc cố định</span>}
             {restRanges.length > 0 && <span data-kind="rest">Giờ nghỉ sau lịch học và ca làm</span>}
@@ -514,11 +534,11 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
                   const items = deadlines.get(date) ?? [];
                   return <div className="calendar-deadline-cell" key={date} data-deadlines={date}>
                     {items.slice(0, 2).map((item) => (
-                      <button type="button" className="calendar-deadline" data-kind="deadline"
-                        data-completed={!undone(item.task) || undefined} key={item.task.id}
-                        title={`${item.task.title} · ${item.group.title}`}
-                        aria-label={`Hạn: ${item.task.title}`} onClick={() => openDeadlinesTask(item)}>
-                        <Flag size={12} /><span>{item.task.title}</span>
+                      <button type="button" className="calendar-deadline" data-kind={item.exam ? 'exam' : 'deadline'}
+                        data-completed={item.completed || undefined} key={item.id}
+                        title={`${item.title} · ${item.context}`}
+                        aria-label={`${item.exam ? 'Kỳ thi' : 'Hạn'}: ${item.title}`} onClick={() => openDeadline(item)}>
+                        <Flag size={12} /><span>{item.title}</span>
                       </button>
                     ))}
                     {items.length > 2 && <button type="button" className="calendar-deadline-more"
@@ -539,7 +559,7 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
                   style={{ top: item.start * pixelsPerMinute, height: (item.end - item.start) * pixelsPerMinute }} />)}
                 {layoutDay(entries.filter((entry) => entry.date === date)).map(({ entry, lane, count }) => {
                   const duration = entry.end - entry.start;
-                  const time = periodLabel(entry);
+                  const time = entry.kind === 'exam' ? timeLabel(entry.start) : periodLabel(entry);
                   const isWork = entry.kind === 'task' || entry.kind === 'suggestion';
                   const conflicted = (isWork || entry.kind === 'fixed-task') &&
                     (fixed.some((other) => other.id !== entry.id && overlaps(entry, other)) ||
@@ -627,12 +647,12 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
         }} />}
       {editor?.kind === 'personal' && <PersonalEventEditor initial={editor.event} date={days.includes(today) ? today : days[0]} busy={busy} errorMessage={operationError}
         onClose={() => setEditor(null)} onSave={savePersonal} onDelete={deletePersonal}
-        checkConflict={(target, id) => conflictFor(target, id, false)} />}
-      {editor?.kind === 'deadlines' && <CalendarDialog title={`Hạn chót ngày ${shortDate(editor.date)}`} onClose={() => setEditor(null)}>
+        checkConflict={(target, id) => conflictFor(target, id, true)} />}
+      {editor?.kind === 'deadlines' && <CalendarDialog title={`Hạn chót và kỳ thi ngày ${shortDate(editor.date)}`} onClose={() => setEditor(null)}>
         <ul className="planning-list">
-          {(deadlines.get(editor.date) ?? []).map((item) => <li className="planning-row" key={item.task.id}>
-            <div><button type="button" className="planning-open" onClick={() => openDeadlinesTask(item)}>{item.task.title}</button>
-              <p>{item.group.title}{!undone(item.task) && ' · Đã hoàn thành'}</p></div>
+          {(deadlines.get(editor.date) ?? []).map((item) => <li className="planning-row" key={item.id}>
+            <div><button type="button" className="planning-open" onClick={() => openDeadline(item)}>{item.title}</button>
+              <p>{item.context}{item.completed && ' · Đã hoàn thành'}</p></div>
           </li>)}
         </ul>
       </CalendarDialog>}
@@ -642,7 +662,7 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
           days={getFreeDays(now, availability ?? preferences?.defaultAvailability ?? defaultAvailability, activeSessions, schedule,
             { blocked: [...fixedTaskTimes(personalTasks, datesFrom(now)),
             ...calendarRestTimes(datesFrom(now), activeSessions, personalTasks),
-            ...datesFrom(now).flatMap((date) => calendarSleepTimes(date, preferences?.sleep)), ...blocks] })} />
+            ...datesFrom(now).flatMap((date) => calendarSleepTimes(date, preferences?.sleep)), ...timedExams, ...blocks] })} />
         {operationError && <p className="form-error" role="alert">{operationError}</p>}
       </CalendarDialog>}
     </div>
@@ -652,7 +672,7 @@ export default function TimetablePage({ courses, sessions, schedule, projects, t
 function CalendarWeeks({ start, today, deadlines, sessions, appointments, blocks, suggestions, onChoose }: {
   start: Date;
   today: string;
-  deadlines: Map<string, WorkItem[]>;
+  deadlines: Map<string, DeadlineItem[]>;
   sessions: CourseSession[];
   appointments: CalendarTime[];
   blocks: CalendarTaskBlock[];

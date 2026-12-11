@@ -1,11 +1,15 @@
 import type { createAssistantActions } from './actions.js';
+import type { CalendarTime, PlannedTaskTime } from '../application/models.js';
+import { calendarTimestamp } from '../application/services/calendar-planner.js';
 import { HttpError } from '../http/errors.js';
 import { findWorkspace, resourceNames, scheduleDate } from './local-structured.js';
+import { readTaskTime } from './task-time.js';
 import type { AssistantAttachment, WorkspaceKind } from './workspace.js';
 
 type Actions = ReturnType<typeof createAssistantActions>;
 type Context = { kind: WorkspaceKind; id: string };
-type RecordMatch = { id: string; name?: string; title?: string; projectId?: string; code?: string; dependencies?: string[] };
+type RecordMatch = { id: string; name?: string; title?: string; projectId?: string; code?: string; dependencies?: string[];
+  category?: string; fixedSlot?: CalendarTime | null; plannedSlot?: PlannedTaskTime | null };
 
 function itemsFrom(result: unknown): RecordMatch[] {
   if (result && typeof result === 'object' && 'items' in result && Array.isArray(result.items)) return result.items;
@@ -32,6 +36,48 @@ const completeStatus: Record<string, string> = {
   courses: 'Completed', assignments: 'Completed', projects: 'Completed', tasks: 'done', 'project-tasks': 'done',
 };
 const namedAction = /^(xóa|hoàn thành|đánh dấu hoàn thành|ghim|bỏ ghim)\s+(.+)$/iu;
+const deadlineChange = /^(?:(?:đổi|dời|rời|chuyển|lùi|sửa|cập nhật|thay đổi)\s+(?:hạn(?:\s+(?:chót|nộp))?|deadline)|gia\s+hạn)\s+(?:(?:cho|của)\s+)?(công việc dự án|task dự án|task|bài tập|bài|công việc cá nhân|việc cá nhân|lịch đi làm|ca làm việc|ca làm|việc làm|công việc|việc)\s+(.+?)\s+(?:sang|thành|tới|đến|là)\s+(.+)$/iu;
+
+export async function prepareDeadlineChange(
+  actions: Actions, userId: string, text: string, now: string, timeZone?: string, context?: Context,
+) {
+  const match = deadlineChange.exec(text.trim());
+  if (!match) return undefined;
+  const [, label, name, when] = match;
+  const category = /^(?:lịch đi làm|ca làm(?: việc)?|việc làm)$/iu.test(label!) ? 'employment' : 'personal';
+  const resource = /^(?:công việc dự án|task(?: dự án)?)$/iu.test(label!) ? 'project-tasks' :
+    /^bài(?: tập)?$/iu.test(label!) ? 'assignments' : 'tasks';
+  const qualified = resource === 'assignments' ? /^(.+?)\s+(?:trong|của|cho|môn)\s+(?:môn(?: học)?\s+)?(.+)$/iu.exec(name!)
+    : resource === 'project-tasks' ? /^(.+?)\s+(?:trong|của|thuộc)\s+dự án\s+(.+)$/iu.exec(name!) : undefined;
+  const query = quotedName(qualified?.[1] ?? name!);
+  const time = readTaskTime(when!, now);
+  const date = 'slot' in time ? time.slot.date : undefined;
+  if (!date || !('slot' in time)) throw new HttpError(400, 'Bạn ghi rõ ngày đến hạn mới nhé.', 'ASSISTANT_TARGET_NOT_FOUND');
+  const workspace = qualified ? quotedName(qualified[2]!) : undefined;
+  const workspaceKind = resource === 'assignments' ? 'course' : 'project';
+  const workspaceId = workspace ? /^này$/iu.test(workspace) && context?.kind === workspaceKind
+    ? context.id : await findWorkspace(actions, userId, workspaceKind, workspace) : undefined;
+  const items = itemsFrom(await actions.read(userId, {
+    resource, query, ...(workspaceId ? (resource === 'assignments' ? { courseId: workspaceId } : { projectId: workspaceId }) : {}),
+  }));
+  const target = selectOne(resource === 'tasks' ? items.filter((item) =>
+    (item.category === 'employment') === (category === 'employment')) : items, query, label!);
+  let data: Record<string, unknown>;
+  if (resource === 'assignments') {
+    data = { deadline: time.slot.start === undefined ? date : calendarTimestamp(date, time.slot.start, timeZone) };
+  } else if (resource === 'tasks' && (target.fixedSlot || target.plannedSlot || time.slot.start !== undefined || time.period)) {
+    const original = target.fixedSlot ?? target.plannedSlot;
+    const start = time.slot.start ?? original?.start;
+    const end = time.slot.end ?? (time.slot.start !== undefined && original?.start !== undefined && original.end !== undefined
+      ? time.slot.start + original.end - original.start : original?.end);
+    data = { fixedSlot: { ...original, date, start, end, ...(time.period ? { period: time.period } : {}) } };
+  } else {
+    data = { dueDate: date };
+  }
+  return actions.prepare(userId, { resource, operation: 'update', data, id: target.id,
+    ...(resource === 'project-tasks' && target.projectId ? { projectId: target.projectId } : {}),
+  }, context);
+}
 
 export async function prepareLocalCommand(actions: Actions, userId: string, text: string,
   context?: Context, attachment?: AssistantAttachment, now = '') {
@@ -39,15 +85,6 @@ export async function prepareLocalCommand(actions: Actions, userId: string, text
     .replace(/^đánh dấu\s+(.+?)\s+(?:là\s+)?(?:đã xong|đã hoàn thành)$/iu, 'hoàn thành $1');
   const propose = (resource: string, operation: string, data: Record<string, unknown> = {}, id?: string) =>
     actions.prepare(userId, { resource, operation, data, id }, context, attachment);
-  const updateAssignmentDeadline = /^đổi hạn nộp\s+bài(?: tập)?\s+(.+?)\s+của\s+(?:môn(?: học)?\s+)?(.+?)\s+sang\s+(.+)$/iu.exec(command);
-  if (now && updateAssignmentDeadline) {
-    const [, query, course, day] = updateAssignmentDeadline;
-    const deadline = scheduleDate(day!, now);
-    if (!deadline) throw new HttpError(400, 'Bạn ghi rõ ngày nộp mới nhé.', 'ASSISTANT_TARGET_NOT_FOUND');
-    const courseId = await findWorkspace(actions, userId, 'course', quotedName(course!));
-    const target = selectOne(itemsFrom(await actions.read(userId, { resource: 'assignments', courseId, query }, context)), query!, 'bài tập');
-    return propose('assignments', 'update', { deadline }, target.id);
-  }
   const moveProjectTask = /^(?:dời|chuyển)\s+task\s+(.+?)\s+sang\s+(.+)$/iu.exec(command);
   if (now && moveProjectTask) {
     const [, label, day] = moveProjectTask;

@@ -18,6 +18,7 @@ import { addDocumentSchema, assistantWorkspace, interfaceChangeSchema, noFields,
 type Row = Record<string, unknown>;
 type Operation = 'create' | 'update' | 'delete' | 'download';
 export type CreationInput = { resource: string; operation: 'create'; data: Row; projectId?: string };
+export type UpdateInput = { resource: string; operation: 'update'; data: Row; id: string; projectId?: string };
 export type Draft = {
   operation: Operation;
   resource: string;
@@ -27,6 +28,7 @@ export type Draft = {
   fields?: DraftField[];
   formValues?: Row;
   creation?: CreationInput;
+  update?: UpdateInput;
   apply: () => Promise<unknown>;
   revise?: (changes: Row) => Promise<Draft>;
 };
@@ -453,7 +455,7 @@ export function createAssistantActions(services: AppServices, calendar: TaskCale
         if (addingFile) target = attachment!.name;
         target = [workspaceTitle, target].filter(Boolean).join(' / ');
       }
-      const choosingCourse = creatingSession || (operation === 'create' && courseResources.has(resource) && !details.courseId);
+      const choosingCourse = creatingSession || (operation === 'create' && courseResources.has(resource) && (resource === 'exams' || !details.courseId));
       const courses = choosingCourse || typeof details.courseId === 'string' ||
         (resource === 'course-sessions' && typeof original?.courseId === 'string')
         ? await services.study.list(userId, 'courses') : [];
@@ -539,7 +541,10 @@ export function createAssistantActions(services: AppServices, calendar: TaskCale
       const creation: CreationInput | undefined = operation === 'create' && !addingFile ? {
         resource, operation, data: { ...data, ...(schedule ? { schedule } : {}) }, ...(projectId ? { projectId } : {}),
       } : undefined;
-      return { operation, resource: label, resourceKey: resource, target, details: preview, fields, formValues, creation, revise, apply: async () => {
+      const update: UpdateInput | undefined = operation === 'update' && id ? {
+        resource, operation, id, data, ...(projectId ? { projectId } : {}),
+      } : undefined;
+      return { operation, resource: label, resourceKey: resource, target, details: preview, fields, formValues, creation, update, revise, apply: async () => {
         await validateSchedule?.();
         if (editableTask && category === 'employment' && operation === 'create' && !details.fixedSlot && !details.weeklySlots) {
           throw new HttpError(400, 'Chọn ngày và khung giờ cho lịch đi làm.', 'ASSISTANT_MISSING_REQUIRED');
