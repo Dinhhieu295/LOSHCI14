@@ -88,6 +88,13 @@ export class TelegramBotClient {
     return this.request<TelegramWebhookInfo>('getWebhookInfo');
   }
 
+  setPrivateChatCommands(commands: ReadonlyArray<{ command: string; description: string }>): Promise<boolean> {
+    return this.request<boolean>('setMyCommands', {
+      commands,
+      scope: { type: 'all_private_chats' },
+    });
+  }
+
   getUpdates(offset?: number, timeoutSeconds = 20, signal?: AbortSignal): Promise<TelegramUpdate[]> {
     return this.request<TelegramUpdate[]>('getUpdates', {
       ...(offset !== undefined ? { offset } : {}),
@@ -124,7 +131,7 @@ export class TelegramBotClient {
       text: params.text,
       parse_mode: 'HTML',
       disable_web_page_preview: true,
-      ...(params.inlineKeyboard?.length ? { reply_markup: { inline_keyboard: params.inlineKeyboard } } : {}),
+      ...(params.inlineKeyboard ? { reply_markup: { inline_keyboard: params.inlineKeyboard } } : {}),
     });
   }
 

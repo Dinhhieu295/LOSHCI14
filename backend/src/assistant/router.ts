@@ -14,7 +14,8 @@ import { readTaskTime } from './task-time.js';
 import { prepareLocalCommand } from './local-commands.js';
 import { answerLocalQuery } from './local-queries.js';
 import { readStudySession } from './study-session.js';
-import { defaultGroqModel, messageWithFile, modelText, sendModel, type AssistantFile, type AssistantTool, type ModelItem } from './provider.js';
+import { messageWithFile, modelText, sendModel, type AssistantFile, type AssistantTool, type ModelItem } from './provider.js';
+import { assistantConnection, defaultModels } from './connection.js';
 import type { AiConnection, AssistantStore } from './store.js';
 
 type Actions = ReturnType<typeof createAssistantActions>;
@@ -54,10 +55,6 @@ const chatSchema = z.strictObject({
   }).optional(),
 });
 
-const defaultModels = {
-  openai: config.OPENAI_MODEL, gemini: 'gemini-3.8-flash', groq: defaultGroqModel,
-  ollama: config.OLLAMA_URL ? config.OLLAMA_MODEL : 'gemma4:31b',
-} satisfies Record<AiConnection['provider'], string>;
 const settingsSchema = z.strictObject({
   provider: z.enum(['openai', 'gemini', 'groq', 'ollama']),
   model: z.string().trim().max(100).regex(/^[A-Za-z0-9._:-]+(?:\/[A-Za-z0-9._:-]+)*$/).optional(),
@@ -130,14 +127,7 @@ export function createAssistantRouter(auth: AuthService, actions: Actions, send?
       provider, model: local ? defaultModels.ollama : saved?.model ?? defaultModels[provider], defaultModels };
   }
 
-  async function connection(userId: string): Promise<AiConnection> {
-    if (await store?.prefersOllama(userId)) return { provider: 'ollama', model: defaultModels.ollama };
-    const saved = await store?.connection(userId);
-    if (saved) return saved;
-    if (config.OPENAI_API_KEY) return { provider: 'openai', model: defaultModels.openai, apiKey: config.OPENAI_API_KEY };
-    if (config.OLLAMA_URL) return { provider: 'ollama', model: defaultModels.ollama };
-    throw new HttpError(503, 'Chọn kết nối trong Cài đặt để dùng trợ lý.', 'ASSISTANT_UNAVAILABLE');
-  }
+  const connection = (userId: string) => assistantConnection(userId, store);
 
   async function run<T>(userId: string, operation: () => Promise<T>): Promise<T> {
     if (active.has(userId)) throw new HttpError(409, 'Trợ lý đang xử lý yêu cầu trước.');

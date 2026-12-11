@@ -28,8 +28,9 @@ const taskScheduleClause = /^(.+?)\s+(?:vào|lúc|từ)\s+((?:(?:lúc|từ)\s+)?
 const implicitTaskSchedule = /^(.+?)\s+(\d{1,2}(?::\d{2}|\s*(?:h(?=\d|\s|$)|giờ(?=\s|$))).+)$/iu;
 const dateFirstTaskSchedule = /^(.+?)\s+((?:(?:buổi\s+)?(?:sáng|trưa|chiều|tối)\s+)?(?:ngày\s+\S+|hôm\s+nay|thứ\s+\S+|chủ\s+nhật|mai|nay|mốt)\s+(?:lúc|vào|từ)\s+.+)$/iu;
 const implicitTaskPeriod = /^(.+?)\s+((?:buổi\s+)?(?:sáng|trưa|chiều|tối)\s+(?:nay|mai|mốt|hôm nay|ngày mai|ngày kia|ngày mốt))[.!?]?$/iu;
+const implicitTaskDay = /^(.+?)\s+(hôm nay|ngày mai|ngày kia|ngày mốt|thứ\s+[2-7]|chủ nhật)[.!?]?$/iu;
 const taskSchedule = (text: string) => dateFirstTaskSchedule.exec(text) ?? taskScheduleClause.exec(text)
-  ?? implicitTaskSchedule.exec(text) ?? implicitTaskPeriod.exec(text);
+  ?? implicitTaskSchedule.exec(text) ?? implicitTaskPeriod.exec(text) ?? implicitTaskDay.exec(text);
 const taskTimeQuestion = 'Bạn cho mình lại ngày và giờ nhé, ví dụ “21:00 ngày mai” hoặc “từ 19:00 đến 21:00 ngày mai”.';
 const draftReply = 'Bạn điền thông tin còn thiếu ngay trên thẻ rồi bấm Áp dụng.';
 const createResource = (resource: string) => resource === 'schedule' ? 'tasks' : resource;
@@ -87,8 +88,8 @@ const optionalFields: Record<string, RegExp> = {
 };
 
 type StructuredOptions = {
-  actions: Actions; userId: string; connection: AiConnection; text: string; now: string; signal: AbortSignal;
-  context?: Context; attachment?: AssistantAttachment;
+  actions: Actions; userId: string; connection: AiConnection | (() => Promise<AiConnection>); text: string; now: string; signal: AbortSignal;
+  context?: Context; attachment?: AssistantAttachment; allowIncompleteTaskTime?: boolean;
 };
 
 async function extractFields(options: StructuredOptions, properties: Record<string, Record<string, unknown>>, instructions: string) {
@@ -96,7 +97,7 @@ async function extractFields(options: StructuredOptions, properties: Record<stri
   const fieldsSchema = { type: 'object', properties, additionalProperties: false };
   const schema = { type: 'object', properties: { data: fieldsSchema, workspace: { type: ['string', 'null'] } },
     required: ['data', 'workspace'], additionalProperties: false };
-  const output = await sendModel(connection, [{ role: 'user', content: text }], `${instructions}
+  const output = await sendModel(typeof connection === 'function' ? await connection() : connection, [{ role: 'user', content: text }], `${instructions}
 Thời gian địa phương hiện tại: ${now}. Chỉ ghi dữ liệu được người dùng cung cấp. Giữ nguyên tên và nội dung. Không tự tạo ID.
 Chuyển ngày sang YYYY-MM-DD, giờ sang HH:mm. Trong LifeOS, 12:00 PM và 00:00 AM là 00:00 (nửa đêm), còn 12:00 là giữa trưa. Chỉ suy ra ngày từ cách nói rõ như "ngày mai", không tự điền ngày.
 data chứa các trường thuộc schema đã cho.`, [], signal, { name: 'item_fields', schema });
@@ -224,7 +225,15 @@ export async function prepareLocalCreate(options: StructuredOptions) {
     const standaloneTime = /^\d+$/u.test(taskText) ? undefined : readTaskTime(taskText, now);
     const scheduled = standaloneTime && 'slot' in standaloneTime ? null : taskSchedule(taskText);
     const time = scheduled ? readTaskTime(scheduled[2]!, now) : standaloneTime;
-    if (scheduled && (!time || 'invalid' in time)) return { reply: taskTimeQuestion };
+    if (scheduled && (!time || 'invalid' in time)) {
+      if (!options.allowIncompleteTaskTime) return { reply: taskTimeQuestion };
+      const title = cleanName(scheduled[1]!.replace(/^(?:tên(?: là)?\s+|:\s*)/iu, ''));
+      if (title.length > 200) return { reply: 'Tên công việc cần từ 1 đến 200 ký tự.' };
+      const draft = await actions.prepare(userId, { resource, operation: 'create', data: {
+        ...(title ? { title } : {}), category: weekly ? 'employment' : 'personal',
+      } }, context);
+      return { draft, warning: 'Khung giờ chưa rõ và đang để trống.', reply: draftReply };
+    }
     if (time && 'slot' in time) {
       const title = scheduled && cleanName(scheduled[1]!.replace(/^(?:tên(?: là)?\s+|:\s*)/iu, ''));
       if (title && title.length > 200) return { reply: 'Bạn cho mình tên công việc từ 1 đến 200 ký tự nhé.' };

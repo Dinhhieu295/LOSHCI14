@@ -67,7 +67,7 @@ export interface BriefingScheduleItem {
 export interface BriefingSnapshot {
   now: CalendarClock;
   timeZone: string;
-  projects: Pick<Project, 'id' | 'title' | 'status'>[];
+  projects: (Pick<Project, 'id' | 'title' | 'status'> & Partial<Pick<Project, 'endDate'>>)[];
   tasks: Task[];
   courses: BriefingCourse[];
   assignments: BriefingAssignment[];
@@ -257,6 +257,183 @@ export interface BriefingEvaluation {
   priorityQueue: PrioritySuggestionItem[];
   unfinishedBlocksToday: TimelineEntry[];
   tomorrowHotItems: UrgentBriefingItem[];
+}
+
+function timelineForDate(snapshot: BriefingSnapshot, date: string): TimelineEntry[] {
+  const completedSet = new Set(snapshot.completedIds ?? []);
+  const projectById = new Map(snapshot.projects.map((project) => [project.id, project]));
+  const courseById = new Map(snapshot.courses.map((course) => [course.id, course]));
+  const taskById = new Map(snapshot.tasks.map((task) => [task.id, task]));
+  const assignmentById = new Map(snapshot.assignments.map((assignment) => [assignment.id, assignment]));
+
+  const timelineItems: TimelineEntry[] = [];
+  const todayWeekday = calendarWeekday(date);
+
+  for (const session of snapshot.courseSessions) {
+    const course = courseById.get(session.courseId);
+    if (course && course.status === 'Completed') continue;
+    if (session.weekday !== todayWeekday) continue;
+    const start = parseClockMinutes(session.startTime);
+    const end = parseClockMinutes(session.endTime, true);
+    if (start === undefined || end === undefined || start >= end) continue;
+    const place = [session.room, session.location].filter(Boolean).join(' · ');
+    timelineItems.push({
+      source: 'course_session',
+      id: session.id,
+      title: course ? course.name : 'Buổi học',
+      contextLabel: place || (course?.code ?? 'Lịch học'),
+      start,
+      end,
+      restMinutes: session.restMinutes,
+      completed: false,
+      dedupeKey: `nudge:course_session:${session.id}:${date}:${start}`,
+    });
+  }
+
+  for (const task of snapshot.tasks) {
+    if (!task.fixedSlot) continue;
+    const isEmployment = task.category === 'employment';
+    const done = task.isDone || task.status === 'done';
+    if (isEmployment && done) continue;
+    const slots = isEmployment ? task.weeklySlots ?? [task.fixedSlot] : [task.fixedSlot];
+    for (const slot of slots) {
+      const matchesToday = isEmployment
+        ? calendarWeekday(slot.date) === todayWeekday && slot.date <= date
+        : slot.date === date;
+      if (!matchesToday) continue;
+      timelineItems.push({
+        source: isEmployment ? 'employment' : 'fixed_task',
+        id: isEmployment ? `${task.id}:${slot.start}` : task.id,
+        ...(!isEmployment ? { targetId: task.id, targetType: 'task' as const } : {}),
+        title: task.title,
+        contextLabel: isEmployment ? 'Ca làm việc' : 'Lịch cố định',
+        start: slot.start,
+        end: slot.end,
+        restMinutes: isEmployment ? task.commuteMinutes : undefined,
+        completed: done || completedSet.has(task.id),
+        dedupeKey: `nudge:${isEmployment ? 'employment' : 'fixed_task'}:${task.id}:${date}:${slot.start}`,
+      });
+    }
+  }
+
+  for (const item of snapshot.scheduleItems) {
+    if (item.date !== date) continue;
+    const range = parseTimeRange(item.time);
+    const single = range ? undefined : parseClockMinutes(item.time);
+    const start = range ? range[0] : single;
+    const end = range ? range[1] : (single !== undefined ? Math.min(1440, single + 60) : undefined);
+    if (start === undefined || end === undefined || start >= end) continue;
+    timelineItems.push({
+      source: 'schedule_item',
+      id: item.id,
+      title: item.title,
+      contextLabel: 'Sự kiện cá nhân',
+      start,
+      end,
+      completed: false,
+      dedupeKey: `nudge:schedule_item:${item.id}:${date}:${start}`,
+    });
+  }
+
+  for (const block of snapshot.taskBlocks) {
+    if (block.date !== date) continue;
+    if (block.assignment) {
+      const assignment = assignmentById.get(block.taskId);
+      if (!assignment) continue;
+      const course = assignment.courseId ? courseById.get(assignment.courseId) : undefined;
+      timelineItems.push({
+        source: 'task_block',
+        id: block.id,
+        targetId: assignment.id,
+        targetType: 'assignment',
+        title: assignment.title,
+        contextLabel: course ? (course.code || course.name) : 'Phiên bài tập',
+        start: block.start,
+        end: block.end,
+        completed: assignment.status === 'Completed' || completedSet.has(assignment.id),
+        dedupeKey: `nudge:task_block:${block.id}:${date}:${block.start}`,
+      });
+    } else {
+      const task = taskById.get(block.taskId);
+      if (!task) continue;
+      const project = task.projectId ? projectById.get(task.projectId) : undefined;
+      timelineItems.push({
+        source: 'task_block',
+        id: block.id,
+        targetId: task.id,
+        targetType: 'task',
+        title: task.title,
+        contextLabel: project ? project.title : 'Phiên làm việc',
+        start: block.start,
+        end: block.end,
+        completed: task.isDone || task.status === 'done' || completedSet.has(task.id),
+        dedupeKey: `nudge:task_block:${block.id}:${date}:${block.start}`,
+      });
+    }
+  }
+
+  timelineItems.sort((a, b) => a.start - b.start || a.end - b.end || a.id.localeCompare(b.id));
+  return timelineItems;
+}
+
+export function buildUpcomingCalendar(snapshot: BriefingSnapshot, period: 'tomorrow' | 'week'): string {
+  const tomorrow = period === 'tomorrow';
+  const first = shiftCalendarDate(snapshot.now.date, tomorrow ? 1 : 0);
+  const last = shiftCalendarDate(first, tomorrow ? 0 : 6);
+  const completedCourses = new Set(snapshot.courses.filter((course) => course.status === 'Completed').map(({ id }) => id));
+  const deadlines = new Map<string, { title: string; label: string; minute?: number }[]>();
+  const addDeadline = (value: string | null | undefined, label: string, title: string, start?: number) => {
+    const deadline = parseDeadlineClock(value, snapshot.timeZone);
+    if (!deadline || deadline.clock.date < first || deadline.clock.date > last) return;
+    const { date, minute } = deadline.clock;
+    const entries = deadlines.get(date) ?? [];
+    entries.push({ title, label, minute: deadline.hasExplicitTime ? minute : start });
+    deadlines.set(date, entries);
+  };
+  for (const task of snapshot.tasks) {
+    if (task.category === 'employment' || task.isDone || task.status === 'done') continue;
+    addDeadline(task.plannedSlot?.date ?? task.dueDate, 'Việc', task.title, task.plannedSlot?.start);
+  }
+  for (const assignment of snapshot.assignments) {
+    if (assignment.status === 'Completed' || (assignment.courseId && completedCourses.has(assignment.courseId))) continue;
+    addDeadline(assignment.deadline, 'Bài tập', assignment.title);
+  }
+  for (const exam of snapshot.exams) {
+    if (!exam.courseId || !completedCourses.has(exam.courseId)) addDeadline(exam.date, 'Thi', exam.title);
+  }
+  for (const project of snapshot.projects) {
+    if (!/^(?:done|completed|archived)$/i.test(project.status)) addDeadline(project.endDate, 'Dự án', project.title);
+  }
+
+  const briefTitle = (title: string) => {
+    const chars = Array.from(title.replace(/\s+/gu, ' ').trim());
+    return escapeTelegramHtml(chars.length > 62 ? `${chars.slice(0, 61).join('')}…` : chars.join(''));
+  };
+  const heading = tomorrow ? `Ngày mai · ${formatDateVi(first)}` : `7 ngày tới · ${formatDateVi(first)}–${formatDateVi(last)}`;
+  const days: string[] = [];
+  for (let date = first; date <= last; date = shiftCalendarDate(date, 1)) {
+    const timeline = timelineForDate(snapshot, date).filter((entry) => !entry.completed);
+    const timedEventIds = new Set(timeline.filter(({ source }) => source === 'schedule_item').map(({ id }) => id));
+    const untimed = snapshot.scheduleItems.filter((item) => item.date === date && !timedEventIds.has(item.id));
+    const dayDeadlines = (deadlines.get(date) ?? []).sort((a, b) =>
+      (a.minute ?? 1440) - (b.minute ?? 1440) || a.title.localeCompare(b.title, 'vi'));
+    const events = [
+      ...timeline.map((entry) => `• <code>${formatClockMinute(entry.start)}–${formatClockMinute(entry.end)}</code> ${briefTitle(entry.title)}`),
+      ...untimed.map((item) => `• ${briefTitle(item.title)}`),
+    ];
+    if (!events.length && !dayDeadlines.length) continue;
+    const scheduleLimit = tomorrow ? 8 : 3;
+    const deadlinesLimit = tomorrow ? 8 : 2;
+    days.push([
+      `<b>${weekdayLabelVi(date)} · ${formatDateVi(date)}</b>`,
+      ...events.slice(0, scheduleLimit),
+      ...(events.length > scheduleLimit ? [`… thêm ${events.length - scheduleLimit} lịch`] : []),
+      ...dayDeadlines.slice(0, deadlinesLimit).map((entry) =>
+        `• ${entry.label === 'Thi' ? 'Thi' : `Hạn ${entry.label.toLocaleLowerCase('vi')}`}${entry.minute === undefined ? '' : ` ${formatClockMinute(entry.minute)}`} · ${briefTitle(entry.title)}`),
+      ...(dayDeadlines.length > deadlinesLimit ? [`… thêm ${dayDeadlines.length - deadlinesLimit} mục đến hạn`] : []),
+    ].join('\n'));
+  }
+  return [`🗓 <b>${heading}</b>`, ...(days.length ? days : ['Chưa có lịch hoặc hạn trong khoảng này.'])].join('\n\n');
 }
 
 export function evaluateBriefing(snapshot: BriefingSnapshot): BriefingEvaluation {
@@ -472,113 +649,7 @@ export function evaluateBriefing(snapshot: BriefingSnapshot): BriefingEvaluation
 
   urgentItems.sort((a, b) => b.severity - a.severity || a.minutesUntilDeadline - b.minutesUntilDeadline || a.id.localeCompare(b.id));
 
-  const timelineItems: TimelineEntry[] = [];
-  const todayWeekday = calendarWeekday(now.date);
-
-  for (const session of snapshot.courseSessions) {
-    const course = courseById.get(session.courseId);
-    if (course && course.status === 'Completed') continue;
-    if (session.weekday !== todayWeekday) continue;
-    const start = parseClockMinutes(session.startTime);
-    const end = parseClockMinutes(session.endTime, true);
-    if (start === undefined || end === undefined || start >= end) continue;
-    const place = [session.room, session.location].filter(Boolean).join(' · ');
-    timelineItems.push({
-      source: 'course_session',
-      id: session.id,
-      title: course ? course.name : 'Buổi học',
-      contextLabel: place || (course?.code ?? 'Lịch học'),
-      start,
-      end,
-      restMinutes: session.restMinutes,
-      completed: false,
-      dedupeKey: `nudge:course_session:${session.id}:${now.date}:${start}`,
-    });
-  }
-
-  for (const task of snapshot.tasks) {
-    if (!task.fixedSlot) continue;
-    const isEmployment = task.category === 'employment';
-    const done = task.isDone || task.status === 'done';
-    if (isEmployment && done) continue;
-    const slots = isEmployment ? task.weeklySlots ?? [task.fixedSlot] : [task.fixedSlot];
-    for (const slot of slots) {
-      const matchesToday = isEmployment
-        ? calendarWeekday(slot.date) === todayWeekday && slot.date <= now.date
-        : slot.date === now.date;
-      if (!matchesToday) continue;
-      timelineItems.push({
-        source: isEmployment ? 'employment' : 'fixed_task',
-        id: isEmployment ? `${task.id}:${slot.start}` : task.id,
-        ...(!isEmployment ? { targetId: task.id, targetType: 'task' as const } : {}),
-        title: task.title,
-        contextLabel: isEmployment ? 'Ca làm việc' : 'Lịch cố định',
-        start: slot.start,
-        end: slot.end,
-        restMinutes: isEmployment ? task.commuteMinutes : undefined,
-        completed: done || completedSet.has(task.id),
-        dedupeKey: `nudge:${isEmployment ? 'employment' : 'fixed_task'}:${task.id}:${now.date}:${slot.start}`,
-      });
-    }
-  }
-
-  for (const item of snapshot.scheduleItems) {
-    if (item.date !== now.date) continue;
-    const range = parseTimeRange(item.time);
-    const single = range ? undefined : parseClockMinutes(item.time);
-    const start = range ? range[0] : single;
-    const end = range ? range[1] : (single !== undefined ? Math.min(1440, single + 60) : undefined);
-    if (start === undefined || end === undefined || start >= end) continue;
-    timelineItems.push({
-      source: 'schedule_item',
-      id: item.id,
-      title: item.title,
-      contextLabel: 'Sự kiện cá nhân',
-      start,
-      end,
-      completed: false,
-      dedupeKey: `nudge:schedule_item:${item.id}:${now.date}:${start}`,
-    });
-  }
-
-  for (const block of snapshot.taskBlocks) {
-    if (block.date !== now.date) continue;
-    if (block.assignment) {
-      const assignment = assignmentById.get(block.taskId);
-      if (!assignment) continue;
-      const course = assignment.courseId ? courseById.get(assignment.courseId) : undefined;
-      timelineItems.push({
-        source: 'task_block',
-        id: block.id,
-        targetId: assignment.id,
-        targetType: 'assignment',
-        title: assignment.title,
-        contextLabel: course ? (course.code || course.name) : 'Phiên bài tập',
-        start: block.start,
-        end: block.end,
-        completed: assignment.status === 'Completed' || completedSet.has(assignment.id),
-        dedupeKey: `nudge:task_block:${block.id}:${now.date}:${block.start}`,
-      });
-    } else {
-      const task = taskById.get(block.taskId);
-      if (!task) continue;
-      const project = task.projectId ? projectById.get(task.projectId) : undefined;
-      timelineItems.push({
-        source: 'task_block',
-        id: block.id,
-        targetId: task.id,
-        targetType: 'task',
-        title: task.title,
-        contextLabel: project ? project.title : 'Phiên làm việc',
-        start: block.start,
-        end: block.end,
-        completed: task.isDone || task.status === 'done' || completedSet.has(task.id),
-        dedupeKey: `nudge:task_block:${block.id}:${now.date}:${block.start}`,
-      });
-    }
-  }
-
-  timelineItems.sort((a, b) => a.start - b.start || a.end - b.end || a.id.localeCompare(b.id));
+  const timelineItems = timelineForDate(snapshot, now.date);
 
   priorityCandidates.sort((a, b) => b.score - a.score || a.remainingMinutes - b.remainingMinutes || a.id.localeCompare(b.id));
   const freeSlots = [...(snapshot.freeSlotsToday ?? [])]

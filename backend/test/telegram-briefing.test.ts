@@ -6,6 +6,7 @@ import {
   buildEveningWrapUp,
   buildMorningBriefing,
   buildPreSessionNudge,
+  buildUpcomingCalendar,
   buildUrgentAlert,
   computeNotificationSchedule,
   escapeTelegramHtml,
@@ -63,6 +64,34 @@ function baseSnapshot(overrides: Partial<BriefingSnapshot> = {}): BriefingSnapsh
     ...overrides,
   };
 }
+
+test('shows tomorrow and the next seven calendar days with recurring shifts and deadlines', () => {
+  const snapshot = baseSnapshot({
+    projects: [{ id: 'project', title: 'Website & HCI', status: 'Active', endDate: '2026-12-13' }],
+    tasks: [
+      makeTask({ id: 'work', title: 'Ca thư viện', category: 'employment', fixedSlot: { date: '2026-12-01', start: 480, end: 540 } }),
+      makeTask({ id: 'planned', title: 'Việc dự kiến', plannedSlot: { date: '2026-12-08', start: 600 } }),
+      makeTask({ id: 'later', title: 'Hạn ngoài tuần', dueDate: '2026-12-14' }),
+      makeTask({ id: 'done', title: 'Việc đã hoàn thành', dueDate: '2026-12-08', isDone: true }),
+    ],
+    assignments: [
+      { id: 'assignment', title: 'Nộp bài', courseId: 'c-active', deadline: '2026-12-07T18:30:00Z', status: 'Not Started', priority: 'Medium' },
+    ],
+    scheduleItems: [{ id: 'all-day', title: 'Sự kiện cả ngày', date: '2026-12-08', time: '' }],
+  });
+  const tomorrow = buildUpcomingCalendar(snapshot, 'tomorrow');
+  assert.match(tomorrow, /Ngày mai · 08\/12/);
+  assert.match(tomorrow, /08:00–09:00<\/code> Ca thư viện/);
+  assert.match(tomorrow, /Hạn việc 10:00 · Việc dự kiến/);
+  assert.match(tomorrow, /Hạn bài tập 01:30 · Nộp bài/);
+  assert.match(tomorrow, /Sự kiện cả ngày/);
+  assert.doesNotMatch(tomorrow, /Việc đã hoàn thành|Website/);
+  const week = buildUpcomingCalendar(snapshot, 'week');
+  assert.match(week, /07\/12–13\/12/);
+  assert.match(week, /Website &amp; HCI/);
+  assert.doesNotMatch(week, /Hạn ngoài tuần/);
+  assert.match(buildUpcomingCalendar(baseSnapshot(), 'week'), /Chưa có lịch hoặc hạn/);
+});
 
 test('detects overdue, due_today, exam_soon, and slack_risk while excluding blocked & completed items', () => {
   const snapshot = baseSnapshot({

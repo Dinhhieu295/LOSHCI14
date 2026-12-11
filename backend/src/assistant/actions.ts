@@ -17,7 +17,8 @@ import { addDocumentSchema, assistantWorkspace, interfaceChangeSchema, noFields,
 
 type Row = Record<string, unknown>;
 type Operation = 'create' | 'update' | 'delete' | 'download';
-type Draft = {
+export type CreationInput = { resource: string; operation: 'create'; data: Row; projectId?: string };
+export type Draft = {
   operation: Operation;
   resource: string;
   resourceKey: string;
@@ -25,6 +26,7 @@ type Draft = {
   details: Row;
   fields?: DraftField[];
   formValues?: Row;
+  creation?: CreationInput;
   apply: () => Promise<unknown>;
   revise?: (changes: Row) => Promise<Draft>;
 };
@@ -209,6 +211,9 @@ export function createAssistantActions(services: AppServices, calendar: TaskCale
 
   const resourceKeys = [...resources.keys()];
   const catalog = [...resources].map(([key, resource]) => `${key}: ${resource.label} (${Object.keys(resource.writes ?? {}).join(', ') || 'đọc'})`).join('\n');
+  const textCreates = new Map([...resources]
+    .filter(([key, resource]) => resource.writes?.create && !key.endsWith('-files'))
+    .map(([key, resource]) => [key, resource.label] as const));
   const args = z.strictObject({ resource: z.enum(resourceKeys), id: z.uuid().optional(), projectId: z.uuid().optional(), courseId: z.uuid().optional() });
   const readArgs = args.extend({ query: z.string().max(160).optional(), semester: z.string().max(40).optional(),
     from: z.iso.date().optional(), to: z.iso.date().optional(), offset: z.number().int().min(0).max(10000).optional() });
@@ -230,7 +235,7 @@ export function createAssistantActions(services: AppServices, calendar: TaskCale
   }
 
   return {
-    catalog, tools,
+    catalog, tools, textCreates,
     async findFreeSlots(userId: string, date: string, duration: number, bounds = { start: 0, end: 1440 }) {
       const weekday = (new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7 + 1;
       const windows = (await freeHours(userId)).filter((window) => window.weekday === weekday)
@@ -460,8 +465,10 @@ export function createAssistantActions(services: AppServices, calendar: TaskCale
         if (resource === 'course-sessions') {
           const session = original ?? details;
           const sessionCourse = courses.find((row) => row.id === session.courseId);
-          const day = Number(session.weekday);
-          target = `${sessionCourse?.name ?? 'Buổi học'} · ${day === 7 ? 'Chủ nhật' : `Thứ ${day + 1}`} · ${session.startTime}–${session.endTime}`;
+          const day = typeof session.weekday === 'number' ? session.weekday : undefined;
+          const time = [session.startTime, session.endTime].filter(Boolean).join('–');
+          target = [sessionCourse?.name ?? 'Buổi học', day && (day === 7 ? 'Chủ nhật' : `Thứ ${day + 1}`), time]
+            .filter(Boolean).join(' · ');
         }
       }
       if (resource === 'task-blocks') {
@@ -529,7 +536,10 @@ export function createAssistantActions(services: AppServices, calendar: TaskCale
         : undefined;
       const category = details.category ?? original?.category;
       const label = editableTask ? (category === 'employment' ? 'Lịch đi làm' : 'Việc cá nhân') : entry.label;
-      return { operation, resource: label, resourceKey: resource, target, details: preview, fields, formValues, revise, apply: async () => {
+      const creation: CreationInput | undefined = operation === 'create' && !addingFile ? {
+        resource, operation, data: { ...data, ...(schedule ? { schedule } : {}) }, ...(projectId ? { projectId } : {}),
+      } : undefined;
+      return { operation, resource: label, resourceKey: resource, target, details: preview, fields, formValues, creation, revise, apply: async () => {
         await validateSchedule?.();
         if (editableTask && category === 'employment' && operation === 'create' && !details.fixedSlot && !details.weeklySlots) {
           throw new HttpError(400, 'Chọn ngày và khung giờ cho lịch đi làm.', 'ASSISTANT_MISSING_REQUIRED');

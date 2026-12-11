@@ -1,4 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { createAssistantActions } from '../assistant/actions.js';
+import { AssistantStore } from '../assistant/store.js';
 import type { AppServices } from '../application/services/index.js';
 import { ApplicationError } from '../application/errors.js';
 import type { AvailabilityWindow } from '../application/models.js';
@@ -12,13 +14,16 @@ import {
 import { config } from '../config.js';
 import { db } from '../database/index.js';
 import type { Database } from '../database/types.js';
+import { HttpError } from '../http/errors.js';
 import type { TaskCalendarRepository } from '../infrastructure/repositories/task-calendar-repository.js';
 import type { Selectable } from 'kysely';
 import {
   buildBriefingForKind,
+  buildUpcomingCalendar,
   computeNotificationSchedule,
   DEFAULT_NUDGE_LEAD_MINUTES,
   escapeTelegramHtml,
+  formatClockMinute,
   evaluateBriefing,
   findDueNudgeEntries,
   isQuietMinute,
@@ -34,12 +39,25 @@ import {
   type TelegramMessage,
   type TelegramUpdate,
 } from './client.js';
+import { prepareTelegramCreation, renderCreationProposal } from './create-proposal.js';
 
 const LINK_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const LINK_CODE_TTL_MS = 10 * 60 * 1000;
 const ACTION_TOKEN_TTL_MS = 48 * 60 * 60 * 1000;
+const CREATION_TTL_MS = 15 * 60 * 1000;
+const CREATION_PENDING = 'Đề xuất đang được xử lý.';
 const SCHEDULER_INTERVAL_MS = 60 * 1000;
 const DEFAULT_TIME_ZONE = 'Asia/Ho_Chi_Minh';
+const HELP_COMMAND = { command: 'help', description: 'Xem hướng dẫn sử dụng' };
+const START_COMMAND = { command: 'start', description: 'Mở bot hoặc liên kết với LifeOS' };
+const BRIEFING_COMMANDS = [
+  { command: 'today', description: 'Xem lịch và việc cần làm hôm nay' },
+  { command: 'tomorrow', description: 'Xem lịch và hạn ngày mai' },
+  { command: 'week', description: 'Xem lịch và hạn trong 7 ngày tới' },
+  { command: 'urgent', description: 'Xem các việc có hạn gấp' },
+  { command: 'evening', description: 'Xem tổng kết cuối ngày' },
+] as const;
+const ADD_COMMAND = { command: 'add', description: 'Đề xuất thêm một mục vào LifeOS' };
 const DEFAULT_NOTIFICATION_FLAGS = {
   morning_enabled: true,
   evening_enabled: true,
@@ -48,7 +66,18 @@ const DEFAULT_NOTIFICATION_FLAGS = {
 };
 
 type TelegramSettingsRow = Selectable<Database['telegram_settings']>;
+type TelegramActionToken = Selectable<Database['telegram_action_tokens']>;
+type CalendarCommand = typeof BRIEFING_COMMANDS[number]['command'];
+type LinkedTelegramUser = Pick<TelegramSettingsRow, 'user_id' | 'time_zone'>;
 type BotConnectionIssue = 'missing_token' | 'missing_webhook_secret' | null;
+
+function calendarCommand(value: string | undefined): value is CalendarCommand {
+  return BRIEFING_COMMANDS.some(({ command }) => command === value);
+}
+
+function messageCommand(text: string) {
+  return /^\/([a-z]+)(?:@\w+)?(?:\s|$)/i.exec(text)?.[1]?.toLowerCase();
+}
 
 export interface TelegramSettingsResponse {
   botConfigured: boolean;
@@ -134,6 +163,8 @@ function isTelegramButtonSafeUrl(url: string): boolean {
 
 export class TelegramNotificationService {
   private readonly client: TelegramBotClient | null;
+  private readonly assistantActions: ReturnType<typeof createAssistantActions>;
+  private readonly assistantStore = new AssistantStore(config.ASSISTANT_SETTINGS_KEY);
   private resolvedBotUsername: string | null = config.TELEGRAM_BOT_USERNAME ?? null;
   private schedulerTimer: ReturnType<typeof setInterval> | null = null;
   private tickInProgress = false;
@@ -145,6 +176,7 @@ export class TelegramNotificationService {
     private readonly calendar: TaskCalendarRepository,
     client?: TelegramBotClient | null,
   ) {
+    this.assistantActions = createAssistantActions(services, calendar);
     this.client = client !== undefined
       ? client
       : config.TELEGRAM_BOT_TOKEN
@@ -283,7 +315,7 @@ export class TelegramNotificationService {
     return this.getSettings(userId);
   }
 
-  private async loadSnapshot(userId: string, timeZone: string, completedIds: string[] = []): Promise<BriefingSnapshot> {
+  private async loadSnapshot(userId: string, timeZone: string, completedIds: string[] = [], includeFreeSlots = true): Promise<BriefingSnapshot> {
     const now = calendarClock(timeZone);
     const [
       projects,
@@ -306,7 +338,7 @@ export class TelegramNotificationService {
       this.services.study.list(userId, 'schedule'),
       this.calendar.list(userId),
       this.calendar.preferences(userId),
-      db.selectFrom('study_availability').select('windows_json').where('user_id', '=', userId).executeTakeFirst(),
+      includeFreeSlots ? db.selectFrom('study_availability').select('windows_json').where('user_id', '=', userId).executeTakeFirst() : undefined,
     ]);
 
     const projectTasks = await Promise.all(
@@ -326,14 +358,14 @@ export class TelegramNotificationService {
       }))
       .filter((w) => w.start + 15 <= w.end);
 
-    const freeSlotsToday = todayWindows.length
+    const freeSlotsToday = includeFreeSlots && todayWindows.length
       ? await this.calendar.freeSlots(userId, now.date, todayWindows, 45)
       : [];
 
     return {
       now,
       timeZone,
-      projects: projects.map((p) => ({ id: p.id, title: p.title, status: p.status })),
+      projects: projects.map((p) => ({ id: p.id, title: p.title, status: p.status, endDate: p.endDate })),
       tasks: [...personalTasks, ...projectTasks.flat()],
       courses: coursesRaw.map((c) => ({
         id: c.id,
@@ -493,17 +525,52 @@ export class TelegramNotificationService {
       return { handled: true, duplicate: true };
     }
 
-    if (update.message) {
-      await this.handleMessage(update.message);
-      return { handled: true };
-    }
-
-    if (update.callback_query) {
-      await this.handleCallbackQuery(update.callback_query);
-      return { handled: true };
+    try {
+      if (update.message) {
+        await this.handleMessage(update.message);
+        return { handled: true };
+      }
+      if (update.callback_query) {
+        await this.handleCallbackQuery(update.callback_query);
+        return { handled: true };
+      }
+    } catch (error) {
+      // Read commands can be delivered again if even their error message failed to send.
+      const command = messageCommand(update.message?.text?.trim() ?? '');
+      const callbackData = update.callback_query?.data ?? '';
+      if (calendarCommand(command) || (callbackData.startsWith('retry:') && calendarCommand(callbackData.slice(6)))) {
+        await db.deleteFrom('telegram_processed_updates').where('update_id', '=', updateKey).execute();
+      }
+      throw error;
     }
 
     return { handled: false };
+  }
+
+  private async sendHelp(chatId: string, linked: boolean) {
+    if (!this.client) return;
+    const webUrl = publicWebUrl();
+    const inlineKeyboard = !linked && webUrl && isTelegramButtonSafeUrl(webUrl)
+      ? [[{ text: 'Mở cài đặt LifeOS', url: new URL('/settings', webUrl).href }]]
+      : undefined;
+    const connection = linked
+      ? '✅ Đã liên kết với LifeOS.'
+      : '🔗 Vào Cài đặt → Thông báo Telegram → Kết nối, rồi mở bot từ LifeOS hoặc gửi <code>/start MÃ_LIÊN_KẾT</code>.';
+
+    await this.client.sendMessage({
+      chatId,
+      text: [
+        '📘 <b>Hướng dẫn LifeOS Bot</b>',
+        connection,
+        '',
+        `• <code>/${HELP_COMMAND.command}</code> — ${HELP_COMMAND.description}`,
+        ...(linked ? [] : ['<b>Sau khi liên kết</b>']),
+        ...BRIEFING_COMMANDS.map(({ command, description }) => `• <code>/${command}</code> — ${description}`),
+        `• <code>/${ADD_COMMAND.command}</code> — ${ADD_COMMAND.description}`,
+        ...(linked ? ['• <code>/unlink</code> — Ngắt kết nối Telegram'] : []),
+      ].join('\n'),
+      inlineKeyboard,
+    });
   }
 
   private async handleMessage(message: TelegramMessage) {
@@ -521,51 +588,24 @@ export class TelegramNotificationService {
       return;
     }
 
-    if (startMatch) {
-      const linked = await db.selectFrom('telegram_settings').select(['user_id', 'time_zone'])
-        .where('chat_id', '=', chatId).executeTakeFirst();
-      if (linked) {
-        await this.client.sendMessage({
-          chatId,
-          text: [
-            '👋 <b>LifeOS Bot đã liên kết với tài khoản của bạn!</b>',
-            '',
-            'Bạn có thể dùng các lệnh nhanh:',
-            '• <code>/today</code> — Việc khẩn cấp &amp; lịch trình hôm nay',
-            '• <code>/urgent</code> — Chỉ xem các mục quá hạn / sắp đến hạn',
-            '• <code>/evening</code> — Tổng kết cuối ngày',
-            '• <code>/unlink</code> — Ngắt kết nối Telegram',
-          ].join('\n'),
-        });
-      } else {
-        await this.client.sendMessage({
-          chatId,
-          text: [
-            '👋 <b>Chào mừng đến với LifeOS!</b>',
-            '',
-            'Để liên kết tài khoản:',
-            '1. Mở <b>Cài đặt → Thông báo Telegram</b> trên LifeOS Web.',
-            '2. Nhấn <b>Tạo mã liên kết</b>.',
-            '3. Gửi <code>/start MÃ_LIÊN_KẾT</code> vào đây (hiệu lực 10 phút).',
-          ].join('\n'),
-        });
-      }
-      return;
-    }
-
-    const command = rawText.split(/\s+/)[0]?.split('@')[0]?.toLowerCase();
+    const command = messageCommand(rawText);
     const linked = await db.selectFrom('telegram_settings').select(['user_id', 'time_zone'])
       .where('chat_id', '=', chatId).executeTakeFirst();
+
+    if (startMatch || command === 'help') {
+      await this.sendHelp(chatId, Boolean(linked));
+      return;
+    }
 
     if (!linked) {
       await this.client.sendMessage({
         chatId,
-        text: '🔗 Tài khoản Telegram này chưa liên kết với LifeOS. Vui lòng tạo mã trong <b>Cài đặt → Thông báo Telegram</b> và gửi <code>/start MÃ_CỦA_BẠN</code>.',
+        text: '🔗 Tài khoản chưa liên kết với LifeOS. Gõ <code>/help</code> để xem cách kết nối.',
       });
       return;
     }
 
-    if (command === '/unlink') {
+    if (command === 'unlink') {
       await this.unlink(linked.user_id);
       await this.client.sendMessage({
         chatId,
@@ -574,31 +614,82 @@ export class TelegramNotificationService {
       return;
     }
 
-    if (command === '/today' || command === '/urgent' || command === '/evening') {
-      const kind: TelegramScenarioKind = command === '/urgent' ? 'urgent' : command === '/evening' ? 'evening' : 'morning';
-      const snapshot = await this.loadSnapshot(linked.user_id, linked.time_zone);
-      const briefing = buildBriefingForKind(snapshot, kind);
-      await this.dispatchBriefingToChat(linked.user_id, chatId, briefing, { completedIds: [] });
+    if (calendarCommand(command)) {
+      await this.sendRequestedCalendar(chatId, linked, command);
       return;
     }
-
-    if (command === '/help') {
-      await this.client.sendMessage({
-        chatId,
-        text: [
-          '📘 <b>Lệnh LifeOS trên Telegram</b>',
-          '• <code>/today</code> — Bản tin việc khẩn cấp, lịch hôm nay &amp; ưu tiên',
-          '• <code>/urgent</code> — Cảnh báo quá hạn &amp; nguy cơ trễ hạn',
-          '• <code>/evening</code> — Tổng kết phiên chưa xong &amp; hạn 48h tới',
-          '• <code>/unlink</code> — Hủy liên kết tài khoản',
-        ].join('\n'),
-      });
+    if (command === 'add') {
+      await this.proposeCreation(chatId, linked, rawText.replace(/^\/add(?:@\w+)?(?:\s+|$)/i, '').trim());
       return;
     }
 
     await this.client.sendMessage({
       chatId,
-      text: 'Gõ <code>/today</code> để xem lịch &amp; việc cần làm hôm nay, hoặc <code>/urgent</code> để xem việc khẩn cấp.',
+      text: 'Gõ <code>/help</code> để xem các lệnh LifeOS.',
+    });
+  }
+
+  private async sendRequestedCalendar(chatId: string, linked: LinkedTelegramUser, command: CalendarCommand) {
+    if (!this.client) return;
+    try {
+      if (command === 'tomorrow' || command === 'week') {
+        const snapshot = await this.loadSnapshot(linked.user_id, linked.time_zone, [], false);
+        const webUrl = publicWebUrl();
+        const inlineKeyboard = webUrl && isTelegramButtonSafeUrl(webUrl)
+          ? [[{ text: 'Mở lịch trình LifeOS', url: new URL('/calendar', webUrl).href }]]
+          : undefined;
+        await this.client.sendMessage({ chatId, text: buildUpcomingCalendar(snapshot, command), inlineKeyboard });
+        return;
+      }
+      const kind: TelegramScenarioKind = command === 'today' ? 'morning' : command;
+      const snapshot = await this.loadSnapshot(linked.user_id, linked.time_zone);
+      await this.dispatchBriefingToChat(linked.user_id, chatId, buildBriefingForKind(snapshot, kind), { completedIds: [] });
+    } catch (error) {
+      const code = error instanceof ApplicationError || error instanceof HttpError ? error.code : undefined;
+      console.warn('Telegram calendar command failed:', command, code ?? (error instanceof Error ? error.name : 'Unknown error'));
+      await this.client.sendMessage({
+        chatId,
+        text: `Chưa lấy hoặc gửi được dữ liệu cho <code>/${command}</code>. Bạn có thể thử lại.`,
+        inlineKeyboard: [[{ text: 'Thử lại', callback_data: `retry:${command}` }]],
+      });
+    }
+  }
+
+  private async proposeCreation(chatId: string, linked: LinkedTelegramUser, text: string) {
+    if (!this.client) return;
+    const now = calendarClock(linked.time_zone);
+    const clock = formatClockMinute(now.minute);
+    let proposal: Awaited<ReturnType<typeof prepareTelegramCreation>>;
+    try {
+      proposal = await prepareTelegramCreation(this.assistantActions, this.assistantStore, linked.user_id, text, `${now.date}T${clock}:00`);
+    } catch (error) {
+      const message = error instanceof HttpError || error instanceof ApplicationError ? error.message
+        : 'Chưa đọc được nội dung. Hãy gửi lại /add để thử lại.';
+      await this.client.sendMessage({ chatId, text: escapeTelegramHtml(message) });
+      return;
+    }
+    if (!proposal.draft?.creation) {
+      await this.client.sendMessage({ chatId, text: escapeTelegramHtml(proposal.reply ?? 'Chưa xác định được mục cần thêm.') });
+      return;
+    }
+    const preview = renderCreationProposal(proposal.draft, proposal.warning);
+    if (preview.length > 3800) {
+      await this.client.sendMessage({ chatId, text: 'Đề xuất quá dài để hiển thị đầy đủ. Hãy rút gọn nội dung hoặc tạo mục trên LifeOS.' });
+      return;
+    }
+    const id = generateActionTokenId();
+    const createdAt = Date.now();
+    await db.insertInto('telegram_action_tokens').values({
+      id, user_id: linked.user_id, chat_id: chatId, action_kind: 'create_proposal', target_id: null,
+      payload_json: JSON.stringify(proposal.draft.creation), applied_result: null,
+      created_at: new Date(createdAt).toISOString(), expires_at: new Date(createdAt + CREATION_TTL_MS).toISOString(),
+    }).execute();
+    await this.client.sendMessage({
+      chatId, text: preview,
+      inlineKeyboard: [[
+        { text: 'Xác nhận', callback_data: `add:${id}:apply` },
+        { text: 'Bỏ qua', callback_data: `add:${id}:discard` },
+      ]],
     });
   }
 
@@ -658,7 +749,7 @@ export class TelegramNotificationService {
 
     await this.client.sendMessage({
       chatId,
-      text: '✅ <b>Đã kết nối LifeOS.</b> Gõ <code>/today</code> để xem lịch hôm nay.',
+      text: '✅ <b>Đã kết nối LifeOS.</b> Gõ <code>/today</code> để xem lịch hôm nay hoặc <code>/help</code> để xem hướng dẫn.',
     });
   }
 
@@ -682,13 +773,26 @@ export class TelegramNotificationService {
   private async handleCallbackQuery(query: TelegramCallbackQuery) {
     if (!this.client) return;
     const data = query.data ?? '';
-    const chatId = query.message ? String(query.message.chat.id) : '';
-    if (!data.startsWith('act:') || !chatId) {
+    const chatId = query.message?.chat.type === 'private' ? String(query.message.chat.id) : '';
+    const retry = data.startsWith('retry:') ? data.slice(6) : undefined;
+    if (chatId && calendarCommand(retry)) {
+      const linked = await db.selectFrom('telegram_settings').select(['user_id', 'time_zone'])
+        .where('chat_id', '=', chatId).where('telegram_user_id', '=', String(query.from.id)).executeTakeFirst();
+      if (!linked) {
+        await this.client.answerCallbackQuery({ callbackQueryId: query.id, text: 'Tài khoản chưa liên kết.' });
+        return;
+      }
+      await this.client.answerCallbackQuery({ callbackQueryId: query.id, text: 'Đang thử lại…' }).catch(() => undefined);
+      await this.sendRequestedCalendar(chatId, linked, retry);
+      return;
+    }
+    const creationChoice = /^add:([a-f0-9]{16}):(apply|discard)$/u.exec(data);
+    if ((!data.startsWith('act:') && !creationChoice) || !chatId) {
       await this.client.answerCallbackQuery({ callbackQueryId: query.id, text: 'Thao tác không hợp lệ.' });
       return;
     }
 
-    const tokenId = data.slice(4);
+    const tokenId = creationChoice?.[1] ?? data.slice(4);
     const token = await db.selectFrom('telegram_action_tokens').selectAll().where('id', '=', tokenId).executeTakeFirst();
     const nowIso = new Date().toISOString();
 
@@ -706,6 +810,15 @@ export class TelegramNotificationService {
 
     if (!link) {
       await this.client.answerCallbackQuery({ callbackQueryId: query.id, text: 'Liên kết Telegram đã bị gỡ.' });
+      return;
+    }
+
+    if (creationChoice || token.action_kind === 'create_proposal') {
+      if (creationChoice && token.action_kind === 'create_proposal') {
+        await this.completeCreationChoice(query, token, creationChoice[2] === 'apply');
+      } else {
+        await this.client.answerCallbackQuery({ callbackQueryId: query.id, text: 'Thao tác không hợp lệ.' });
+      }
       return;
     }
 
@@ -796,6 +909,47 @@ export class TelegramNotificationService {
         messageId: query.message.message_id,
         text: `${updatedBriefing.html}${footer}`,
         inlineKeyboard,
+      }).catch(() => undefined);
+    }
+  }
+
+  private async completeCreationChoice(query: TelegramCallbackQuery, token: TelegramActionToken, apply: boolean) {
+    if (!this.client) return;
+    const result = apply ? 'Đã thêm vào LifeOS.' : 'Đã bỏ qua đề xuất.';
+    const claim = await db.updateTable('telegram_action_tokens')
+      .set({ applied_result: apply ? CREATION_PENDING : result })
+      .where('id', '=', token.id).where('applied_result', 'is', null)
+      .where('expires_at', '>', new Date().toISOString()).returning('id').executeTakeFirst();
+    if (!claim) {
+      const current = await db.selectFrom('telegram_action_tokens').select('applied_result')
+        .where('id', '=', token.id).executeTakeFirst();
+      await this.client.answerCallbackQuery({
+        callbackQueryId: query.id, text: current?.applied_result ?? 'Đề xuất đã hết hạn.',
+      });
+      return;
+    }
+    if (apply) {
+      try {
+        const draft = await this.assistantActions.prepare(token.user_id, JSON.parse(token.payload_json));
+        if (!draft.creation || !this.assistantActions.textCreates.has(draft.resourceKey)) {
+          throw new HttpError(400, 'Đề xuất thêm mục không hợp lệ.');
+        }
+        await draft.apply();
+      } catch (error) {
+        await db.updateTable('telegram_action_tokens').set({ applied_result: null })
+          .where('id', '=', token.id).where('applied_result', '=', CREATION_PENDING).execute();
+        const message = error instanceof HttpError || error instanceof ApplicationError ? error.message
+          : 'Chưa thêm được. Bạn có thể thử lại.';
+        await this.client.answerCallbackQuery({ callbackQueryId: query.id, text: message.slice(0, 180), showAlert: true });
+        return;
+      }
+      await db.updateTable('telegram_action_tokens').set({ applied_result: result })
+        .where('id', '=', token.id).where('applied_result', '=', CREATION_PENDING).execute();
+    }
+    await this.client.answerCallbackQuery({ callbackQueryId: query.id, text: result }).catch(() => undefined);
+    if (query.message) {
+      await this.client.editMessageText({
+        chatId: token.chat_id, messageId: query.message.message_id, text: escapeTelegramHtml(result), inlineKeyboard: [],
       }).catch(() => undefined);
     }
   }
@@ -916,6 +1070,9 @@ export class TelegramNotificationService {
         void this.runScheduledTick();
       }, SCHEDULER_INTERVAL_MS);
       this.schedulerTimer.unref?.();
+      void this.client.setPrivateChatCommands([START_COMMAND, HELP_COMMAND, ...BRIEFING_COMMANDS, ADD_COMMAND]).catch((error: unknown) => {
+        console.warn('Không cập nhật được menu lệnh Telegram:', error instanceof Error ? error.message : error);
+      });
     }
 
     const shouldPoll = config.TELEGRAM_POLLING ?? config.NODE_ENV === 'development';
